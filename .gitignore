@@ -1,0 +1,4 @@
+__pycache__/
+*.pyc
+*.vpp.bak_*
+~$*
