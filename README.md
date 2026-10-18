@@ -10,7 +10,7 @@ Arquitectura funcional (parcial) del sistema de **operación y telemetría masiv
 | Universidad | Universidad Icesi — Facultad de Ingeniería, Diseño y Ciencias Aplicadas |
 | Asignatura | Ingeniería de Software IV (09775 - TIC) · NRC 10865 |
 | Periodo | 2026-2 |
-| Profesores | Alejandro Muñoz Bravo · Alejandro Peñaranda Agudelo |
+| Profesor | Alejandro Peñaranda Agudelo |
 | Enunciado | [`enunciado/Parcial_2_SmartGrid_AMI.pdf`](enunciado/Parcial_2_SmartGrid_AMI.pdf) |
 
 ## Descripción
@@ -28,21 +28,25 @@ El COD supervisa cerca de **800.000 medidores inteligentes** (proyección a **2.
 | Aspecto | Valor |
 |---|---|
 | Jerarquía eléctrica | Subestación → circuito MT (13,2 kV) → transformador + macromedidor → medidores |
-| Dispositivos | 800.000 → 2.000.000 medidores, miles de macromedidores, sensores de subestación, terminales de campo |
+| Dispositivos | 800.000 → 2.000.000 Smart Meters, miles de macromedidores y terminales de campo (y sensores de subestación según R11) |
 | Volumen declarado | 15–25 millones de datagramas/día (≈ 174–289 datagramas/s en promedio) |
 | Volumen teórico por periodicidad | 1.152 a 5.760 millones/día; techo de diseño ≈ 66.667 datagramas/s (2 M medidores cada 30 s) |
 | Procesamiento | Flujo continuo (eventos y estado) + lotes (balance mensual del piloto) |
 
-El volumen declarado es solo el 1,3 %–2,2 % del teórico: se usa como carga nominal y el teórico como techo del escalamiento horizontal (ver informe §11.1).
+El volumen declarado es solo el 1,3 %–2,2 % del teórico: se usa como carga nominal y el teórico como techo del escalamiento horizontal (ver informe §8.2).
 
 ## Metodología
 
-1. **Clasificación de requerimientos:** proceso o producto, funcional o no funcional y origen de los RAS (Bass/SEI), con el formato del ejercicio de clasificación del curso.
-2. **Dorfman Fase 1:** agrupar en áreas funcionales, jerarquizar (macro, obligatorios, condicionales) y ordenar los flujos de R4 y R7 (con Fishbone de la misión).
-3. **Especificación:** diagrama de casos de uso contextual (CUC) y especificaciones bicolumnares Actor | Sistema.
-4. **Dorfman Fase 2:** particionar (sistema → subsistemas → componentes), asignar requerimientos y sub-especificar con tarjetas CRC.
-5. **Derivación arquitectónica:** componentes e interfaces UML 2.5, despliegue distribuido y análisis de Flynn.
-6. **QAW:** tres escenarios en el formato QAW del curso (escenario, meta de negocio, elementos y preguntas), cuyos elementos contienen las seis partes canónicas y ponen a prueba las decisiones de arquitectura.
+El informe sigue el orden del enunciado:
+
+1. **Requerimientos elicitados** R1–R15 (texto literal).
+2. **Clasificación formal y RAS:** proceso o producto, funcional o no funcional y origen de los RAS (Bass/SEI), con el formato del ejercicio de clasificación del curso.
+3. **Dorfman Fase 1:** agrupar (stakeholders y concerns, Fishbone, áreas funcionales), jerarquizar y ordenar los flujos de R4 y R7.
+4. **Entregable A:** diagrama de casos de uso contextual (CUC) de todo el sistema (un límite por área funcional, con R4 y R7 completos) y especificación bicolumnar Actor | Sistema.
+5. **Dorfman Fase 2 y entregable B:** particionar (sistema, subsistemas, componentes), asignar y sub-especificar con tarjetas CRC; un solo diagrama de componentes de todo el sistema (nodos, entornos, subsistemas, componentes e interfaces).
+6. **Entregable C:** diagrama de despliegue UML 2.5 con los mismos nodos, componentes e interfaces del diagrama de componentes, más artefactos y protocolos; taxonomía de Flynn.
+7. **Entregable D:** tres escenarios QAW en el formato del curso.
+8. **R15:** diagramas de estados de la alarma y de la sesión del operador.
 
 ## Arquitectura propuesta
 
@@ -59,27 +63,24 @@ El volumen declarado es solo el 1,3 %–2,2 % del teórico: se usa como carga no
 | SubsistemaSeguridadAcceso | Usuarios, roles, permisos y sesiones | GestorUsuariosRoles, GestorSesionesAutenticacion |
 | SubsistemaInteroperabilidad | APIs para ciudadanos, empresas y reguladores | APIServiciosExternos |
 
-**Flujo de telemetría:** medidor / colector RF Mesh → balanceador → clúster MQTT/CoAP → bus Kafka particionado por transformador → Flink (decodificar, clasificar, calcular estado) → Cassandra (series de tiempo) y Parquet en MinIO (histórico) → servicios del COD → consola web por WebSocket. El balance mensual (R7) corre en Spark sobre el histórico particionado por año/mes/circuito.
+**Flujo de telemetría:** medidor / colector RF Mesh → clúster MQTT/CoAP → bus Kafka particionado por transformador → Flink (decodificar, clasificar, calcular estado) → Cassandra (series de tiempo) y Parquet en MinIO (histórico) → servicios del COD → consola web por WebSocket. El balance mensual (R7) corre en Spark sobre el histórico particionado por año/mes/circuito.
 
 **Decisiones de distribución:** separar el flujo continuo del análisis por lotes; desacoplar ingesta y procesamiento con un bus particionado y replicado (RF = 3); escalar cada clúster añadiendo nodos; datos y seguridad como servicios compartidos. Las tecnologías son propuestas del diseño, no imposiciones del enunciado.
 
-![Despliegue](entrega/06_Arquitectura/Deployment/14_Deployment_Arquitectura_Distribuida.png)
-
 ## Entregables
 
-| Apartado del enunciado | Contenido | Archivos |
-|---|---|---|
-| Parte I — Clasificación y RAS | Matriz R1–R15 (Proceso, Producto, Func, No Func, RAS: Origen), justificación RAS, resumen, análisis de volumen | [Matriz_Requerimientos_R1_R15.xlsx](entrega/02_Clasificacion_RAS/Matriz_Requerimientos_R1_R15.xlsx) |
-| Dorfman Fase 1 | Agrupar, jerarquizar, ordenar y Fishbone | [Dorfman_Fase1](entrega/03_Dorfman/Fase_1/Dorfman_Fase1_Agrupar_Jerarquizar_Ordenar.xlsx) · [Fishbone](entrega/03_Dorfman/Fase_1/01_Fishbone_Mision_COD.png) |
-| **A. CUC contextual** | CUC general y vistas R4 y R7 | [General](entrega/04_Casos_Uso/Diagramas/02_CUC_General_SmartGrid.png) · [Vista R4](entrega/04_Casos_Uso/Diagramas/03_CUC_Vista_R4_Tiempo_Real.png) · [Vista R7](entrega/04_Casos_Uso/Diagramas/04_CUC_Vista_R7_Balance_Perdidas.png) |
-| A. Bicolumnar | UC09 (R4), UC15 (R7), UC01, UC04 | [Especificaciones_Bicolumnares.pdf](entrega/04_Casos_Uso/Especificaciones_Bicolumnares/Especificaciones_Bicolumnares.pdf) · [.docx](entrega/04_Casos_Uso/Especificaciones_Bicolumnares/Especificaciones_Bicolumnares.docx) · [Catálogo](entrega/04_Casos_Uso/Especificaciones_Bicolumnares/Catalogo_CUC_y_Bicolumnares.xlsx) |
-| **B. Dorfman Fase 2 y CRC** | Partición, asignación, sub-especificación, BDD y 22 tarjetas CRC | [Dorfman_Fase2](entrega/03_Dorfman/Fase_2/Dorfman_Fase2_Particion_Asignacion_Subespecificacion.xlsx) · [BDD](entrega/06_Arquitectura/BDD/05_BDD_Particionamiento_3_Niveles.png) · [Tarjetas CRC](entrega/05_CRC/Tarjetas_CRC/Tarjetas_CRC_SmartGrid.xlsx) |
-| B. Vista complementaria | Componentes e interfaces (evidencia de consistencia) | [Ingesta](entrega/06_Arquitectura/Componentes/10_Componentes_Ingesta_Procesamiento.png) · [Supervisión](entrega/06_Arquitectura/Componentes/11_Componentes_Supervision_Operativa.png) · [Analítica](entrega/06_Arquitectura/Componentes/12_Componentes_Analitica_Seguridad_Interop.png) · [Contratos](entrega/06_Arquitectura/Interfaces/Contratos_Interfaz.xlsx) |
-| **C. Deployment UML 2.5** | Nodos, entornos, artefactos, protocolos, Flynn | [Diagrama PNG](entrega/06_Arquitectura/Deployment/14_Deployment_Arquitectura_Distribuida.png) · [SVG](entrega/06_Arquitectura/Deployment/14_Deployment_Arquitectura_Distribuida.svg) · [Nodos_Protocolos_Flynn.xlsx](entrega/06_Arquitectura/Deployment/Nodos_Protocolos_Flynn.xlsx) |
-| **D. Escenarios QAW** | E1 corte de un circuito (rendimiento), E2 crecimiento a 2.000.000 de medidores (escalabilidad), E3 falla de nodo durante una tormenta (disponibilidad), en el formato QAW del curso | [Formato Icesi PDF](entrega/07_QAW/Escenarios_QAW_Formato_Icesi.pdf) · [Word](entrega/07_QAW/Escenarios_QAW_Formato_Icesi.docx) · [Escenarios_Calidad.xlsx](entrega/07_QAW/Escenarios_Calidad.xlsx) |
-| R15 — Estados | Alarma eléctrica y sesión de operador | [Alarma](entrega/09_Estados_R15/15_Estados_Alarma_Electrica.png) · [Sesión](entrega/09_Estados_R15/16_Estados_Sesion_Operador.png) · [Transiciones](entrega/09_Estados_R15/Estados_R15_Transiciones.xlsx) |
-| Informe | Documento académico completo | [PDF](entrega/01_Informe/Informe_Parcial2_SmartGrid_AMI.pdf) · [Word](entrega/01_Informe/Informe_Parcial2_SmartGrid_AMI.docx) |
-| Verificación | Matriz contra la rúbrica | [Matriz_Verificacion_Rubrica.xlsx](entrega/Matriz_Verificacion_Rubrica.xlsx) |
+| Apartado del enunciado | Dónde está |
+|---|---|
+| Informe completo (Word) | [Informe_Parcial2_SmartGrid_AMI.docx](entrega/Informe_Parcial2_SmartGrid_AMI.docx) |
+| Requerimientos y clasificación / RAS | Informe §3–4 · [Clasificacion_Requerimientos_R1_R15.xlsx](entrega/Matrices%20de%20trazabilidad/Clasificacion_Requerimientos_R1_R15.xlsx) |
+| Dorfman Fase 1 | Informe §5 · [Dorfman_Fase1](entrega/Matrices%20de%20trazabilidad/Dorfman_Fase1_Agrupar_Jerarquizar_Ordenar.xlsx) · [Fishbone](entrega/Diagramas/Fishbone_Mision_COD.pdf) |
+| **A. CUC y bicolumnar** | Informe §6 · [CUC contextual del sistema](entrega/Diagramas/CUC_Contextual_Smart_Grid_AMI.pdf) |
+| **B. Dorfman Fase 2 y tarjetas CRC** | Informe §7 · [BDD](entrega/Diagramas/BDD_Particionamiento_3_Niveles.pdf) · [Dorfman_Fase2](entrega/Matrices%20de%20trazabilidad/Dorfman_Fase2_Particion_Asignacion_Subespecificacion.xlsx) · [Tarjetas_CRC.xlsx](entrega/Matrices%20de%20trazabilidad/Tarjetas_CRC.xlsx) |
+| **C. Deployment UML 2.5** | Informe §8 · [Deployment](entrega/Diagramas/Deployment_UML25.pdf) · [Componentes](entrega/Diagramas/Componentes_Sistema_Smart_Grid_AMI.pdf) |
+| **D. Escenarios QAW** | Informe §9 · [QAW_Escenarios_SmartGrid_AMI.docx](entrega/QAW_Escenarios_SmartGrid_AMI.docx) (plantilla del curso) |
+| R15 — Estados | Informe §10 · [Alarma](entrega/Diagramas/Estados_Alarma_Electrica_R15.pdf) · [Sesión](entrega/Diagramas/Estados_Sesion_Operador_R15.pdf) |
+| Trazabilidad R – UC – Componente | [Matriz_Trazabilidad_R_UC_Componente.xlsx](entrega/Matrices%20de%20trazabilidad/Matriz_Trazabilidad_R_UC_Componente.xlsx) |
+| Verificación contra la rúbrica | [Verificacion_Rubrica.xlsx](entrega/Matrices%20de%20trazabilidad/Verificacion_Rubrica.xlsx) |
 
 ## Estructura del repositorio
 
@@ -88,60 +89,48 @@ parcial2-smartgrid-ami/
 ├── README.md
 ├── enunciado/
 │   └── Parcial_2_SmartGrid_AMI.pdf
-├── entrega/
-│   ├── Matriz_Verificacion_Rubrica.xlsx
-│   ├── 01_Informe/                      Informe Word y PDF
-│   ├── 02_Clasificacion_RAS/            Matriz R1–R15
-│   ├── 03_Dorfman/
-│   │   ├── Fase_1/                      Agrupar, jerarquizar, ordenar + Fishbone
-│   │   ├── Fase_2/                      Partición, asignación, sub-especificación
-│   │   └── Trazabilidad/                R → UC → componente → interfaz → nodo → QAW
-│   ├── 04_Casos_Uso/
-│   │   ├── Diagramas/                   CUC general, vista R4, vista R7
-│   │   └── Especificaciones_Bicolumnares/
-│   ├── 05_CRC/Tarjetas_CRC/             4 diagramas CRC + Excel
-│   ├── 06_Arquitectura/
-│   │   ├── BDD/  Componentes/  Interfaces/  Deployment/
-│   ├── 07_QAW/                          Escenarios en formato QAW Icesi (Word/PDF) + Excel
-│   ├── 08_Proyecto_UML/Fuentes_Editables/   SmartGrid_AMI.vpp + XML importable
-│   └── 09_Estados_R15/                  Diagramas de estados y transiciones
+└── entrega/
+    ├── Informe_Parcial2_SmartGrid_AMI.docx      Informe en el orden del enunciado
+    ├── QAW_Escenarios_SmartGrid_AMI.docx        Tres escenarios QAW en la plantilla del curso
+    ├── Diagramas/
+    │   ├── SmartGrid_AMI.vpp                    Proyecto editable de Visual Paradigm (12 diagramas)
+    │   └── *.pdf                                Un PDF vectorial por diagrama
+    └── Matrices de trazabilidad/
+        ├── Clasificacion_Requerimientos_R1_R15.xlsx
+        ├── Dorfman_Fase1_Agrupar_Jerarquizar_Ordenar.xlsx
+        ├── Dorfman_Fase2_Particion_Asignacion_Subespecificacion.xlsx
+        ├── Tarjetas_CRC.xlsx
+        ├── Matriz_Trazabilidad_R_UC_Componente.xlsx
+        └── Verificacion_Rubrica.xlsx
 ```
 
-## Cómo consultar la entrega
+## Diagramas
 
-1. Abrir primero el **informe**: [`entrega/01_Informe/Informe_Parcial2_SmartGrid_AMI.pdf`](entrega/01_Informe/Informe_Parcial2_SmartGrid_AMI.pdf).
-2. Los **diagramas** están en PNG (para ver) y SVG (vectorial, para ampliar sin pérdida) en las carpetas 03, 04, 05, 06 y 09 de `entrega/`.
-3. Las **fuentes editables** están en [`entrega/08_Proyecto_UML/Fuentes_Editables/`](entrega/08_Proyecto_UML/Fuentes_Editables/):
-   - `SmartGrid_AMI.vpp`: proyecto de **Visual Paradigm 18** con los 16 diagramas (abrir con *File → Open Project*).
-   - `SmartGrid_AMI_VP.xml`: el mismo modelo en el formato XML de Visual Paradigm (importable con la herramienta de línea de comandos de VP `scripts/ImportXML.bat`, que crea un `.vpp` nuevo).
-4. Las **matrices** (clasificación, Dorfman, trazabilidad, CRC, interfaces, QAW) están en los `.xlsx` de cada carpeta.
+| PDF | Diagrama |
+|---|---|
+| Fishbone_Mision_COD | Fishbone de la misión del COD (Dorfman Fase 1) |
+| CUC_Contextual_Smart_Grid_AMI | Casos de uso contextual (CUC) de todo el sistema, con R4 y R7 |
+| BDD_Particionamiento_3_Niveles | BDD: partición en tres niveles |
+| CRC_* | Tarjetas CRC por subsistema |
+| Componentes_Sistema_Smart_Grid_AMI | Diagrama de componentes de todo el sistema (nodos, subsistemas, componentes e interfaces) |
+| Contratos_de_Interfaz | Operaciones de cada interfaz |
+| Deployment_UML25 | Deployment UML 2.5 (misma estructura que el de componentes, con artefactos y protocolos) |
+| Estados_* | Diagramas de estados (R15) |
 
-## Trazabilidad
-
-- **Clasificación de requerimientos:** [`Matriz_Requerimientos_R1_R15.xlsx`](entrega/02_Clasificacion_RAS/Matriz_Requerimientos_R1_R15.xlsx) (hojas *Clasificación R1-R15*, *Justificación RAS*, *Resumen* con fórmulas, *Análisis de volumen*).
-- **Asignación a componentes:** hoja *2. Asignar RF* de [`Dorfman_Fase2`](entrega/03_Dorfman/Fase_2/Dorfman_Fase2_Particion_Asignacion_Subespecificacion.xlsx): cada sub-requerimiento tiene un único componente responsable.
-- **Correspondencias de extremo a extremo:** [`Matriz_Trazabilidad_R_UC_Componente_Nodo.xlsx`](entrega/03_Dorfman/Trazabilidad/Matriz_Trazabilidad_R_UC_Componente_Nodo.xlsx) — requerimiento → caso de uso → componente → interfaces → nodo → escenario QAW; cobertura requerimiento × componente; consistencia BDD ↔ CRC ↔ componente ↔ nodo.
-- **Consistencia del modelo:** se verificó que cada interfaz tenga proveedor, que cada colaborador CRC esté conectado por una interfaz y que todo requerimiento funcional esté asignado (hoja *BDD ↔ CRC ↔ Componente ↔ Nodo*).
-
-## Tecnologías de modelado utilizadas
-
-- **Visual Paradigm 18.0** (licencia académica): proyecto `.vpp`, importación XML y exportación de diagramas por línea de comandos.
-- **UML 2.5** (casos de uso, componentes, clases para contratos, despliegue, máquinas de estados) y **SysML 1.6** para el BDD.
-- **Python** (openpyxl, python-docx, Pillow, PyMuPDF) para generar el XML de VP, las matrices y el informe desde un modelo de datos único.
-- **Microsoft Word y Excel** para recalcular fórmulas, actualizar la tabla de contenido y exportar el PDF.
+Los PDF son vectoriales: se pueden ampliar o insertar en el informe sin que se vean borrosos. El informe deja un recuadro por diagrama con el nombre del PDF que va ahí. Para editar un diagrama, abrir `SmartGrid_AMI.vpp` en Visual Paradigm (*File → Open Project*).
 
 ## Estado del trabajo
 
 | Elemento | Estado |
 |---|---|
-| Clasificación R1–R15, RAS y orígenes | Elaborado y revisado |
-| Dorfman Fases 1 y 2, BDD de tres niveles, 22 tarjetas CRC | Elaborado; consistencia del modelo verificada |
-| CUC (general, R4, R7) y 4 especificaciones bicolumnares | Elaborado |
-| Componentes, contratos de interfaz y despliegue distribuido | Elaborado; diagramas revisados visualmente |
-| Escenarios QAW E1–E3 | Elaborados en el formato QAW del curso; **las medidas son objetivos de diseño, no resultados medidos** |
+| Clasificación R1–R15, RAS y orígenes | Elaborado |
+| Dorfman Fases 1 y 2, BDD de tres niveles, 22 tarjetas CRC | Elaborado |
+| CUC del sistema (R4 y R7 completos) y especificaciones bicolumnares | Elaborado |
+| Deployment UML 2.5 y análisis de Flynn | Elaborado |
+| Escenarios QAW E1–E3 | Elaborados en el formato del curso; **las medidas son objetivos de diseño, no resultados medidos** |
 | Diagramas de estados R15 | Elaborados; **validación formal con el cliente pendiente** |
-| Balance de pérdidas con datos reales | **Pendiente:** los CSV del piloto no están en el repositorio (se definió el contrato de entrada) |
-| Declaración de uso de IA (Anexo A del informe) | **Pendiente:** los integrantes deben completar su revisión crítica |
+| Diagramas dentro del informe | **Pendiente:** insertar cada PDF de `Diagramas/` en su recuadro |
+| Balance de pérdidas con datos reales | **Pendiente:** los CSV del piloto no se han entregado (se definió el contrato de entrada) |
 
 ## Autores
 
