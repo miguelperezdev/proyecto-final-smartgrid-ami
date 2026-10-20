@@ -43,7 +43,7 @@ El informe tiene esta estructura:
 2. **Clasificación y análisis de requerimientos:** proceso o producto, funcional o no funcional y origen de los RAS (Bass/SEI), con el formato del ejercicio de clasificación del curso.
 3. **Método Dorfman:** fase 1 (agrupar, jerarquizar, ordenar) y fase 2 (particionar en sistema, subsistemas y componentes, asignar, sub-especificar).
 4. **Entregable A:** CUC de R4 y R7 con los requerimientos directamente implicados y especificación bicolumnar de UC09 (R4) y UC15 (R7).
-5. **Entregable B:** tarjetas CRC, diagrama de componentes e interfaces y matriz de trazabilidad.
+5. **Entregable B:** tarjetas CRC y matriz de trazabilidad.
 6. **Entregable C:** despliegue UML 2.5 (mismos nodos y componentes que el diagrama de componentes, con artefactos y protocolos) y taxonomía de Flynn.
 7. **Entregable D:** tres escenarios QAW con las seis partes canónicas.
 8. **Verificación de consistencia** y 9. **Conclusiones.**
@@ -75,7 +75,7 @@ El informe tiene esta estructura:
 | Clasificación y RAS | Informe §2 |
 | Dorfman fases 1 y 2 | Informe §3 · [Fishbone](entrega/Diagramas/Fishbone_Mision_COD.pdf) · [BDD](entrega/Diagramas/BDD_Particionamiento_3_Niveles.pdf) |
 | **A. CUC y bicolumnar** | Informe §4 · [CUC de R4 y R7](entrega/Diagramas/CUC_Contextual_Smart_Grid_AMI.pdf) |
-| **B. Tarjetas CRC** | Informe §5 · [Componentes](entrega/Diagramas/Componentes_Sistema_Smart_Grid_AMI.pdf) · PDF `CRC_*` |
+| **B. Tarjetas CRC** | Informe §5 · PDF `CRC_*` |
 | **C. Deployment UML 2.5** | Informe §6 · [Deployment](entrega/Diagramas/Deployment_UML25.pdf) |
 | **D. Escenarios QAW** | Informe §7 · [QAW_Escenarios_SmartGrid_AMI.docx](entrega/QAW_Escenarios_SmartGrid_AMI.docx) (plantilla del curso) |
 
@@ -90,7 +90,7 @@ parcial2-smartgrid-ami/
     ├── Informe_Parcial2_SmartGrid_AMI.docx      Informe con todos los diagramas y tablas
     ├── QAW_Escenarios_SmartGrid_AMI.docx        Tres escenarios QAW en la plantilla del curso
     ├── Diagramas/
-    │   ├── SmartGrid_AMI.vpp                    Proyecto editable de Visual Paradigm (9 diagramas)
+    │   ├── SmartGrid_AMI.vpp                    Proyecto editable de Visual Paradigm (8 diagramas)
     │   └── *.pdf                                Un PDF vectorial por diagrama
     └── Matrices de trazabilidad/                Las tablas del informe en Excel (apoyo)
         ├── Clasificacion_Requerimientos_R1_R15.xlsx
@@ -108,7 +108,6 @@ parcial2-smartgrid-ami/
 | CUC_Contextual_Smart_Grid_AMI | Casos de uso contextual de R4 y R7 |
 | BDD_Particionamiento_3_Niveles | BDD: partición en tres niveles |
 | CRC_* | Tarjetas CRC por subsistema |
-| Componentes_Sistema_Smart_Grid_AMI | Componentes e interfaces del sistema |
 | Deployment_UML25 | Deployment UML 2.5 con artefactos y protocolos |
 
 Los PDF son vectoriales y el informe ya trae cada diagrama insertado. Para editar un diagrama, abrir `SmartGrid_AMI.vpp` en Visual Paradigm (*File → Open Project*).
