@@ -1,0 +1,70 @@
+# Configuración de la arquitectura distribuida
+# Un solo archivo, organizado por componente.
+
+ingesta:
+  host: 0.0.0.0
+  puerto: 9000
+  protocolo: tcp
+  conexiones_simultaneas: 1024
+  confirmar_por_datagrama: true
+  reintentos: 5
+  espera_inicial_ms: 200
+  espera_maxima_ms: 5000
+
+broker:
+  url: amqp://ami:ami@localhost:5672/%2f
+  exchange: ami.telemetria
+  cola_lecturas: ami.lecturas
+  cola_eventos_criticos: ami.eventos.criticos
+  cola_alarmas: ami.alarmas
+  cola_muerta: ami.dlq
+  durable: true
+  confirmaciones: true
+
+procesamiento:
+  consumidores: 4
+  hilos: 8
+  prefetch: 50
+  ack_manual: true
+  clave_idempotencia:
+    - meter_id
+    - timestamp
+  eventos_criticos:
+    - LAST_GASP
+    - TAMPER
+
+aplicacion:
+  https: 443
+  http_interno: 8080
+  websocket: /ws/estado
+  replicas: 2
+  zonas:
+    - zona-norte
+    - zona-sur
+    - zona-centro
+    - zona-aeropuerto
+
+analitica:
+  maestro:
+    puerto: 7000
+    unidad_trabajo: transformador-mes
+    reintentos_tarea: 2
+  trabajadores:
+    - localhost:7001
+    - localhost:7002
+    - localhost:7003
+    - localhost:7004
+
+base_datos:
+  series_tiempo:
+    url: jdbc:postgresql://localhost:5432/ami_series
+    usuario: ami
+    clave: ami
+  relacional:
+    url: jdbc:postgresql://localhost:5432/ami_cod
+    usuario: ami
+    clave: ami
+
+perdidas:
+  umbral_critico_pct: 8.0
+  agregar_por: circuito

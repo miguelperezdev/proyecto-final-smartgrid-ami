@@ -1,0 +1,38 @@
+# Configuración del monolito base (control experimental)
+# Un solo proceso, sin broker ni colas.
+
+aplicacion:
+  nombre: monolito-base
+  perfil: linea-base
+
+ingesta:
+  host: 0.0.0.0
+  puerto: 9000
+  protocolo: tcp
+  conexiones_simultaneas: 256
+  ack_por_datagrama: true
+
+consola:
+  host: 0.0.0.0
+  puerto: 8080
+  # La consola del monolito consulta el estado por polling (contraste con Observer)
+  polling_ms: 5000
+
+base_datos:
+  url: jdbc:postgresql://localhost:5432/ami_monolito
+  usuario: ami
+  clave: ami
+  pool_conexiones: 10
+
+analitica:
+  # Procesamiento secuencial: un transformador a la vez
+  paralelismo: 1
+  particiones: ninguno
+
+perdidas:
+  # Ajustar con el dataset real; valor inicial propuesto
+  umbral_critico_pct: 8.0
+
+metricas:
+  archivo: resultados/monolito.csv
+  intervalo_reporte_s: 5

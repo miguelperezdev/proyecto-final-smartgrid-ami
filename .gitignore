@@ -1,5 +1,56 @@
+# --- Python ---
 __pycache__/
-*.pyc
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# --- Java y Gradle ---
+.gradle/
+build/
+out/
+bin/
+*.class
+*.jar
+!**/gradle/wrapper/gradle-wrapper.jar
+hs_err_pid*
+
+# --- Node ---
+node_modules/
+dist/
+*.log
+
+# --- Visual Paradigm ---
 *.vpp.bak_*
-~$*
+*.vpp.lck
 *.lck
+*.~vpp
+~$*
+
+# --- Dataset y resultados ---
+data/raw/*
+!data/raw/.gitkeep
+data/processed/
+resultados/
+*.csv.gz
+*.parquet
+
+# --- Entorno y credenciales ---
+.env
+.env.*
+!.env.example
+**/config/tls/*.pem
+**/config/tls/*.key
+secrets/
+
+# --- Sistema ---
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# --- Documentos temporales de Office ---
+~$*.docx
+~$*.xlsx
+~$*.pptx

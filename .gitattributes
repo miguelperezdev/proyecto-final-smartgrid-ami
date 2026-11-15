@@ -1,0 +1,15 @@
+# Normaliza finales de línea en archivos de texto
+* text=auto eol=lf
+
+# Binarios (no diff, no merge automático)
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.pdf binary
+*.docx binary
+*.dotx binary
+*.xlsx binary
+*.vpp binary
+*.jar binary
+*.zip binary

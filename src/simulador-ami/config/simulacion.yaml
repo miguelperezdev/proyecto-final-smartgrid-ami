@@ -1,0 +1,40 @@
+# Simulador concurrente de dispositivos AMI
+# Emite datagramas R12 y eventos críticos hacia la implementación elegida por --target.
+
+objetivo:
+  # --target monolith | distributed sobrescribe estos valores
+  host: localhost
+  puerto: 9000
+  protocolo: tcp
+  timeout_ack_ms: 2000
+
+dispositivos:
+  medidores: 100
+  macromedidores: 10
+  terminales: 5
+
+ritmo:
+  intervalo_ms: 1000
+  # Ráfaga opcional: N datagramas por segundo durante `duracion_s`
+  rafaga:
+    activa: false
+    datagramas_por_segundo: 1000
+    duracion_s: 60
+
+eventos:
+  # Probabilidad por datagrama; los eventos críticos se pueden forzar
+  probabilidades:
+    VOLTAGE_DIP: 0.005
+    OVERLOAD: 0.002
+    LAST_GASP: 0.0005
+    TAMPER: 0.0002
+  forzar:
+    LAST_GASP: 0
+    TAMPER: 0
+
+duracion_s: 300
+seed: 20260214
+
+metricas:
+  archivo: resultados/simulador.csv
+  intervalo_reporte_s: 5
