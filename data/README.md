@@ -1,52 +1,104 @@
-# Dataset — un año de mediciones AMI
+# Dataset — telemetría AMI de un año
 
-El dataset histórico lo entregan los profesores: equivale a un año completo de operación de un sector piloto, con la topología de circuitos, transformadores con sus macromedidores y medidores inteligentes asociados.
-
-## Organización
+El dataset completo está en la PC de la universidad, en:
 
 ```text
-data/
-├── raw/       Dataset completo entregado por los profesores (NO se versiona)
-└── sample/    Muestra pequeña versionada para poder correr y probar sin el dataset completo
+~/ingesoft_iv_proyecto_final_datos/dataset_anual_completo/
 ```
 
-`raw/` está excluido en `.gitignore`; `sample/` sí se versiona.
+No se copia completo al repositorio. Se trabaja con una muestra representativa y el dataset original permanece en la PC de la universidad.
 
-## Archivos esperados en `data/raw/`
+## Archivos originales
 
-El formato exacto se confirma al recibir el dataset. La estructura mínima que necesitan las dos implementaciones es:
-
-| Archivo | Columnas mínimas | Uso |
+| Archivo | Tamaño | Contenido |
 |---|---|---|
-| `circuitos.csv` | `circuito_id`, `nombre`, `zona` | Agregación por circuito `Cj` |
-| `transformadores.csv` | `transformador_id`, `circuito_id`, `macromedidor_id`, `capacidad_kva` | Agrupación por `Tk` |
-| `medidores.csv` | `medidor_id`, `transformador_id`, `tipo` | Universo de medidores de cada `Tk` |
-| `lecturas_<año>.csv` | `medidor_id`, `timestamp`, `kwh` | Energía mensual por medidor |
-| `macromediciones_<año>.csv` | `macromedidor_id`, `timestamp`, `kwh` | Energía mensual del transformador |
+| `telemetria_ami_piloto.csv` | 47.3 GB | Lecturas de todos los medidores durante un año |
+| `circuitos.csv` | 419 B | Circuitos de la red |
+| `transformadores.csv` | 5.4 KB | Transformadores, macromedidor y circuito al que pertenecen |
+| `medidores.csv` | 30 KB | Medidores y transformador al que pertenecen |
+| `eventos_cuadrillas.csv` | 880 B | Eventos atendidos por cuadrillas |
+| `balance_mensual_referencia.csv` | 88 KB | Balance mensual esperado por transformador |
 
-> Si los nombres o columnas difieren, se ajusta este documento y el importador; **no** se renombran los archivos originales dentro de `raw/`.
+## Esquema
+
+### `telemetria_ami_piloto.csv`
+
+| # | Columna | Ejemplo | Descripción |
+|---|---|---|---|
+| 1 | `meter_id` | `SM-0001` | Identificador del medidor o macromedidor |
+| 2 | `transformer_id` | `T-101` | Transformador al que pertenece |
+| 3 | `timestamp` | `2025-01-15 08:30:00` | Fecha y hora de la lectura |
+| 4 | `voltaje_rms` | `118.4` | Tensión RMS en voltios |
+| 5 | `potencia_activa_kw` | `0.42` | Potencia activa en kW |
+| 6 | `energia_acumulada_kwh` | `12345.678` | Energía acumulada del medidor en kWh |
+| 7 | `codigo_evento` | `NORMAL` | Código del evento de la lectura |
+
+### `circuitos.csv`
+
+`circuit_id, nombre, subestacion_id, zona, tension_nominal_kv`
+
+### `transformadores.csv`
+
+`transformer_id, circuit_id, macromedidor_id, capacidad_kva, latitud, longitud, barrio`
+
+### `medidores.csv`
+
+`meter_id, transformer_id, tipo_usuario, latitud, longitud, estrato`
+
+### `balance_mensual_referencia.csv`
+
+`mes, nombre_mes, circuit_id, transformer_id, energia_inyectada_kwh, energia_registrada_medidores_kwh, perdidas_totales_kwh, porcentaje_perdidas, clasificacion_analitica`
+
+## Equivalencia con el contrato R12
+
+| Contrato del proyecto | Columna del dataset |
+|---|---|
+| `meter_id` | `meter_id` |
+| `transformer_id` | `transformer_id` |
+| `timestamp` | `timestamp` |
+| `voltage_rms` | `voltaje_rms` |
+| `active_power` | `potencia_activa_kw` |
+| `cumulative_kwh` | `energia_acumulada_kwh` |
+| `event_code` | `codigo_evento` |
+
+El código puede usar los nombres del contrato, pero el importador debe leer las columnas reales del dataset.
+
+## Muestras de trabajo
+
+| Muestra | Contenido | Uso | Tamaño aproximado |
+|---|---|---|---|
+| `mes_AAAA-MM` | Un mes completo, todos los medidores y transformadores | Validar el balance contra la referencia y probar el flujo completo | 300–800 MB |
+| `anual_8_transformadores` | Ocho transformadores (los dos con más pérdidas y los dos con menos pérdidas de cada circuito), los 12 meses | Análisis anual y pruebas de rendimiento | 500 MB–1.5 GB |
+| `dev_200k` | 200 mil filas del mes anterior | Desarrollo y depuración rápida | 20–80 MB |
+
+La selección de ocho transformadores garantiza que la muestra incluya tanto casos normales como casos críticos, y conserva todos los medidores de cada transformador para que el balance sea válido.
+
+## Dónde va cada muestra
+
+| Ruta | ¿Se versiona? | Contenido |
+|---|---|---|
+| `data/raw/muestra_ami/` | No | Muestras grandes (mes y año) |
+| `data/sample/` | Sí | Muestra pequeña de desarrollo |
+
+## Cálculo de pérdidas
+
+Para cada transformador `Tk` y cada mes:
+
+```text
+Pérdida mensual(Tk, mes) = E_macromedidor(Tk, mes) - suma de E_medidor(m, mes)
+% Pérdidas(Tk, mes) = Pérdida mensual(Tk, mes) / E_macromedidor(Tk, mes) * 100
+```
+
+La energía mensual de cada medidor se obtiene con la diferencia de su energía acumulada entre el inicio y el final del mes.
+
+## Validación
+
+`balance_mensual_referencia.csv` contiene el resultado esperado por transformador y mes. Toda implementación debe reproducir esos valores (con una tolerancia mínima por los cortes de lectura en los extremos del mes) antes de considerarse correcta.
 
 ## Reglas de integridad
 
-1. Todo `medidor_id` de `lecturas` debe existir en `medidores.csv`.
-2. Todo `transformador_id` debe existir en `transformadores.csv` y pertenecer a un circuito.
-3. Cada transformador debe tener exactamente un macromedidor asociado.
-4. Los timestamps deben cubrir los 12 meses del año simulado.
-5. La energía acumulada por medidor debe ser no decreciente salvo reinicio explícito.
-
-## Muestra versionada (`data/sample/`)
-
-Debe permitir ejecutar el sistema completo en minutos:
-
-- 2 circuitos, 4 transformadores, 40 medidores.
-- 3 meses de lecturas (o 12 meses con muy baja frecuencia).
-- Los mismos nombres de archivo y columnas que `raw/`.
-
-## Cálculo que consume este dataset
-
-```text
-Pérdida mensual(Tk, mes) = E_macromedidor(Tk, mes) − Σ E_smartmeter(m, mes)
-% Pérdidas(Tk, mes)      = Pérdida mensual(Tk, mes) / E_macromedidor(Tk, mes) × 100 %
-```
-
-Umbral de crítico configurable en `perdidas.umbral_critico_pct` (valor inicial: 8 %).
+1. Todo `meter_id` de la telemetría debe existir en `medidores.csv`.
+2. Todo `transformer_id` debe existir en `transformadores.csv` y pertenecer a un circuito.
+3. Cada transformador tiene un macromedidor asociado.
+4. Los eventos críticos del dataset deben mapearse a los del contrato del proyecto.
+5. La telemetría original no se modifica: solo se lee.
