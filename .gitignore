@@ -36,6 +36,7 @@ data/processed/
 resultados/
 *.csv.gz
 *.parquet
+!data/sample/*.parquet
 
 # --- Entorno y credenciales ---
 .env
