@@ -68,10 +68,33 @@ El código puede usar los nombres del contrato, pero el importador debe leer las
 | Muestra | Contenido | Uso | Tamaño aproximado |
 |---|---|---|---|
 | `mes_AAAA-MM` | Un mes completo, todos los medidores y transformadores | Validar el balance contra la referencia y probar el flujo completo | 300–800 MB |
-| `anual_8_transformadores` | Ocho transformadores (los dos con más pérdidas y los dos con menos pérdidas de cada circuito), los 12 meses | Análisis anual y pruebas de rendimiento | 500 MB–1.5 GB |
+| `anual_16_transformadores` | Dieciséis transformadores (los dos con más pérdidas y los dos con menos pérdidas de cada uno de los cuatro circuitos), los 12 meses | Análisis anual y pruebas de rendimiento | 800 MB–1.2 GB |
 | `dev_200k` | 200 mil filas del mes anterior | Desarrollo y depuración rápida | 20–80 MB |
 
-La selección de ocho transformadores garantiza que la muestra incluya tanto casos normales como casos críticos, y conserva todos los medidores de cada transformador para que el balance sea válido.
+La selección de dieciséis transformadores garantiza que la muestra incluya tanto casos normales como casos críticos, y conserva todos los medidores de cada transformador para que el balance sea válido.
+
+La muestra anual queda así:
+
+| Dato | Cantidad |
+|---|---|
+| Transformadores | 16 de 80 |
+| Medidores (clientes) | 128 |
+| Macromedidores | 16, uno por transformador |
+| Identificadores distintos en la telemetría | 144 (128 + 16) |
+| Filas | 151.372.800 (144 identificadores × 365 días × 2.880 lecturas) |
+
+Los macromedidores aparecen en la telemetría con el prefijo `MACRO-`. Se excluyen al sumar la energía registrada por los clientes y se usan como energía inyectada, tal como indica el cálculo de pérdidas.
+
+## Clasificación de la referencia
+
+`balance_mensual_referencia.csv` solo usa dos categorías:
+
+| Categoría | Filas | Rango de pérdidas |
+|---|---|---|
+| `NORMAL (Pérdidas técnicas operativas)` | 918 | 3.01 % – 3.64 % |
+| `ALTO RIESGO (Pérdidas no técnicas / Fraude severo)` | 42 | 16.71 % – 25.24 % |
+
+Son 960 filas en total (80 transformadores × 12 meses). Un mismo transformador puede alternar entre las dos categorías según el mes: los casos críticos (T-102, T-115, T-205, T-308, T-412) tienen meses normales y meses de alto riesgo.
 
 ## Dónde va cada muestra
 
