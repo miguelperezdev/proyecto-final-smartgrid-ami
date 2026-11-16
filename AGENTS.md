@@ -51,9 +51,9 @@ DATOS="$HOME/ingesoft_iv_proyecto_final_datos/dataset_anual_completo"
 
 La cuenta cuadra exacta: 720 × 365 × 2.880 = 756.864.000.
 
-**Distinción crítica:** en el dataset completo hay 720 identificadores, pero solo 704 son medidores de clientes y 16 son macromedidores de transformador. En la muestra anual la proporción es 128 clientes + 16 macromedidores = 144. Los macromedidores se reconocen por el prefijo `MACRO-` y por la columna `macromedidor_id` de `transformadores.csv`.
+**Distinción crítica:** los 720 identificadores del dataset completo no son todos medidores de clientes. Cada transformador aporta 9 identificadores: 8 medidores de clientes y 1 macromedidor, es decir 640 + 80 = 720. En la muestra anual de 16 transformadores la proporción es 128 clientes + 16 macromedidores = 144. Los macromedidores se reconocen por el prefijo `MACRO-` y por la columna `macromedidor_id` de `transformadores.csv`.
 
-`medidores.csv` tiene 128 filas y la telemetría 144 identificadores. No es un error de extracción: es la separación entre energía inyectada y energía registrada.
+En la muestra anual, `medidores.csv` tiene 128 filas y la telemetría 144 identificadores. No es un error de extracción: es la separación entre energía inyectada y energía registrada. Lo mismo aplica al dataset completo: `medidores.csv` trae 640 filas y la telemetría 720 identificadores.
 
 ### Códigos de evento reales
 
