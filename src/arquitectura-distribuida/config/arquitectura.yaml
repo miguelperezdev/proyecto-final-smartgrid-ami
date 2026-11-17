@@ -1,69 +1,72 @@
-# Configuración de la arquitectura distribuida
-# Un solo archivo, organizado por componente.
+# Configuracion de la arquitectura distribuida (5 nodos del Deployment).
+# Middleware: ZeroC Ice 3.7. El broker es un patron implementado sobre Ice (BusEventosAMI).
+# Borrador: los valores se ajustan cuando se implemente el modulo (fase F9 de AGENTS.md).
 
+datos:
+  zona_horaria: America/Bogota
+
+# Nodo 1. Ingesta y mensajeria
 ingesta:
-  host: 0.0.0.0
-  puerto: 9000
-  protocolo: tcp
-  conexiones_simultaneas: 1024
-  confirmar_por_datagrama: true
-  reintentos: 5
-  espera_inicial_ms: 200
-  espera_maxima_ms: 5000
-
-broker:
-  url: amqp://ami:ami@localhost:5672/%2f
-  exchange: ami.telemetria
-  cola_lecturas: ami.lecturas
-  cola_eventos_criticos: ami.eventos.criticos
-  cola_alarmas: ami.alarmas
-  cola_muerta: ami.dlq
-  durable: true
-  confirmaciones: true
-
-procesamiento:
-  consumidores: 4
+  adaptador: RecepcionAMI
+  endpoints: tcp -h 0.0.0.0 -p 9000
+  identidad: IRecepcionDatagramas
   hilos: 8
+
+bus_eventos:
+  endpoints: tcp -h 0.0.0.0 -p 10000
+  colas:
+    telemetria:
+      durable: true
+    eventos_criticos:
+      durable: true
+      eventos: [LAST_GASP, TAMPER]
+    mensajes_muertos:
+      durable: true
+      max_reintentos: 5
+  reintento:
+    espera_inicial_ms: 200
+    espera_maxima_ms: 5000
+
+# Nodo 2. Servidor de procesamiento y supervision COD
+procesamiento:
+  bus: BusEventosAMI:tcp -h localhost -p 10000
+  consumidores: 4
   prefetch: 50
-  ack_manual: true
-  clave_idempotencia:
-    - meter_id
-    - timestamp
-  eventos_criticos:
-    - LAST_GASP
-    - TAMPER
+  clave_idempotencia_lecturas: [meter_id, timestamp]
+  clave_idempotencia_alarmas: [meter_id, timestamp, event_code]
 
 aplicacion:
-  https: 443
-  http_interno: 8080
+  # 443 en el diagrama; 8443 en la U porque sin sudo no se pueden abrir puertos < 1024.
+  https: 8443
   websocket: /ws/estado
   replicas: 2
-  zonas:
-    - zona-norte
-    - zona-sur
-    - zona-centro
-    - zona-aeropuerto
+  # Las zonas no se escriben a mano: salen de la columna zona de circuitos.csv
+  # (Comuna 2, Comuna 22, Comuna 3 y Comuna 8 en el dataset actual).
+  zonas_desde: circuitos.csv
 
+# Nodo 3. Analitica anual
 analitica:
-  maestro:
-    puerto: 7000
-    unidad_trabajo: transformador-mes
-    reintentos_tarea: 2
-  trabajadores:
-    - localhost:7001
-    - localhost:7002
-    - localhost:7003
-    - localhost:7004
+  endpoints: tcp -h 0.0.0.0 -p 10001
+  paralelismo: 0          # 0 = numero de nucleos disponibles (ForkJoinPool)
+  unidad_trabajo: mes-transformadores
+  transformadores_por_tarea: 50
 
+# Nodo 4. Servidor de base de datos
 base_datos:
-  series_tiempo:
-    url: jdbc:postgresql://localhost:5432/ami_series
-    usuario: ami
-    clave: ami
+  url: jdbc:postgresql://localhost:5432/ami_series
+  usuario: ami
+  clave: ami
+  particion_historico: mes
   relacional:
     url: jdbc:postgresql://localhost:5432/ami_cod
     usuario: ami
     clave: ami
+
+# Nodo 5. Gateway de APIs en DMZ
+gateway:
+  https: 8444
+  sujeto_real: IConsultaIndicadores:tcp -h localhost -p 10001
+  cache_s: 60
 
 perdidas:
   umbral_critico_pct: 8.0
