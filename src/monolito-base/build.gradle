@@ -1,0 +1,11 @@
+// Monolito base: un solo proceso, ingesta sincrona por Ice, PostgreSQL y balance secuencial.
+
+dependencies {
+    implementation 'org.postgresql:postgresql:42.7.4'
+    implementation 'org.duckdb:duckdb_jdbc:1.1.3'
+    implementation 'org.yaml:snakeyaml:2.3'
+}
+
+application {
+    mainClass = 'co.edu.icesi.ami.monolito.Aplicacion'
+}
