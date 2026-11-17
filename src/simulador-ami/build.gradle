@@ -1,0 +1,9 @@
+// Simulador concurrente de dispositivos AMI. Solo se comunica por red (Ice).
+
+dependencies {
+    implementation 'org.yaml:snakeyaml:2.3'
+}
+
+application {
+    mainClass = 'co.edu.icesi.ami.simulador.Simulador'
+}
