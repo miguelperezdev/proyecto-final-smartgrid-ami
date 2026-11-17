@@ -1,0 +1,75 @@
+// Configuracion comun de los modulos Java del proyecto.
+// El contrato Slice (contrato/AMI.ice) se compila dentro de cada modulo con slice2java:
+// los modulos comparten el formato del datagrama, no clases de negocio.
+
+plugins {
+    id 'com.gradleup.shadow' version '8.3.5' apply false
+}
+
+subprojects {
+    apply plugin: 'java'
+    apply plugin: 'application'
+    apply plugin: 'com.gradleup.shadow'
+
+    group = 'co.edu.icesi.ami'
+    version = '0.1.0'
+
+    repositories {
+        mavenCentral()
+    }
+
+    java {
+        toolchain {
+            languageVersion = JavaLanguageVersion.of(21)
+        }
+    }
+
+    tasks.withType(JavaCompile).configureEach {
+        options.encoding = 'UTF-8'
+        options.compilerArgs += ['-Xlint:unchecked', '-Xlint:deprecation']
+    }
+
+    def contratoSlice = rootProject.file('contrato/AMI.ice')
+    def directorioGenerado = layout.buildDirectory.dir('generated-src/slice')
+
+    def compilarSlice = tasks.register('compilarSlice', Exec) {
+        group = 'build'
+        description = 'Genera el codigo Java del contrato R12 con slice2java.'
+        inputs.file(contratoSlice)
+        outputs.dir(directorioGenerado)
+        doFirst {
+            def salida = directorioGenerado.get().asFile
+            project.delete(salida)
+            salida.mkdirs()
+        }
+        commandLine 'slice2java', '--output-dir', directorioGenerado.get().asFile.path, contratoSlice.path
+    }
+
+    sourceSets.main.java.srcDir(directorioGenerado)
+    tasks.named('compileJava') { dependsOn compilarSlice }
+
+    dependencies {
+        implementation 'com.zeroc:ice:3.7.10'
+        testImplementation platform('org.junit:junit-bom:5.11.3')
+        testImplementation 'org.junit.jupiter:junit-jupiter'
+        testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+    }
+
+    tasks.named('test') {
+        useJUnitPlatform()
+        testLogging {
+            events 'failed'
+            exceptionFormat 'full'
+        }
+    }
+
+    // Jar ejecutable con todas las dependencias: en la U solo hace falta Java 21.
+    tasks.named('shadowJar') {
+        archiveClassifier = 'all'
+        mergeServiceFiles()
+    }
+
+    tasks.named('run') {
+        workingDir = project.projectDir
+    }
+}
