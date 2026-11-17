@@ -8,6 +8,13 @@ Proyecto Final de Ingeniería de Software IV (Universidad Icesi, 2026-2). Se com
 
 Los detalles funcionales y de arquitectura están en `README.md`. El esquema del dataset está en `data/README.md`. Este archivo documenta **qué se hizo con el dataset real, qué se decidió y por qué**, para no repetir trabajo ni contradecir decisiones ya validadas con datos.
 
+El archivo tiene dos partes independientes:
+
+| Parte | Contenido |
+|---|---|
+| Parte I. Datos (desde "Reglas duras" hasta "Convenciones de trabajo") | Dataset real, muestras, validaciones y trampas. Ya ejecutado y verificado |
+| Parte II. Desarrollo (al final) | Plan de implementación del monolito base con ZeroC Ice, contrato Slice, patrones, despliegue en la U por ZeroTier y fases de trabajo |
+
 ## Reglas duras
 
 | Regla | Motivo |
@@ -25,7 +32,7 @@ Los detalles funcionales y de arquitectura están en `README.md`. El esquema del
 |---|---|
 | Repositorio | `~/Documents/ReposGit/proyecto-final-smartgrid-ami` (portátil) |
 | Dataset original | `swarch@10.147.20.65:~/ingesoft_iv_proyecto_final_datos/dataset_anual_completo/` (PC de la U, ZeroTier) |
-| Carpeta de trabajo usada para extraer | `swarch@10.147.20.65:~/ami_miguel/` (ya se puede borrar) |
+| Carpeta de trabajo usada para extraer | `swarch@10.147.20.65:~/ami_miguel/` (no borrar: se reutiliza como carpeta de despliegue, ver Parte II, D7) |
 | Muestras grandes | `data/raw/muestra_ami/` (ignorado por Git) |
 | Muestra pequeña versionada | `data/sample/dev_200k.parquet` |
 
@@ -208,7 +215,16 @@ Conclusión: la fórmula de energía es correcta y la separación macromedidor /
 - Los valores se agrupan en dos bandas: 3.01–3.64 % y 16.71–25.24 %. No existe ningún mes intermedio.
 - Por eso cualquier umbral entre 3.64 % y 16.71 % reproduce la referencia bit a bit; el 8 % del `README.md` es una elección válida y ya documentada.
 - Los 42 meses en `ALTO RIESGO` pertenecen a cinco transformadores. Confirmados en la consulta: T-102 con 10 meses, T-115 con 7 y T-412 con 11; T-205 y T-308 aportan los 14 restantes.
-- Hay 45 eventos `TAMPER_ALARM` en la muestra anual y 42 meses clasificados como alto riesgo. La coincidencia es demasiado alta para ser casual: **hipótesis pendiente de confirmar** de que la categoría depende de la alarma de manipulación y no solo del porcentaje. Consulta preparada para verificarlo:
+- Hay 45 eventos `TAMPER_ALARM` en la muestra anual y 42 meses clasificados como alto riesgo. Se planteó la hipótesis de que la categoría dependía de la alarma de manipulación. **Hipótesis refutada (2026-11-16)** con el balance del monolito sobre la muestra anual (corrida 2, tabla `balance_mensual`):
+
+| Clasificación | Meses | Meses con TAMPER | Alarmas TAMPER | Rango de pérdidas |
+|---|---|---|---|---|
+| CRÍTICO | 42 | 5 | 45 | 16.71 % – 25.24 % |
+| NORMAL | 150 | 0 | 0 | 3.01 % – 3.64 % |
+
+  Las 45 alarmas caen en 5 meses, 9 en un único mes de cada transformador crítico (T-102, T-115, T-205, T-308, T-412); 37 de los 42 meses críticos no tienen ninguna. La clasificación depende solo del porcentaje. Lo que sí se cumple es que nunca hay alarmas en un mes normal, así que la alarma es una señal coherente pero no la causa. La estrategia por defecto queda en `umbral`; `umbral_y_alarma` da exactamente el mismo resultado en este dataset (42 críticos, validación 192/192). Meses críticos por transformador: T-102 10, T-115 7, T-205 5, T-308 9, T-412 11.
+
+  Consulta original con la que se planteó la hipótesis:
 
 ```sql
 WITH alarmas AS (
@@ -248,10 +264,10 @@ Si se confirma, el clasificador del proyecto debe incorporar la alarma como señ
 
 ## Pendientes
 
-1. Confirmar la hipótesis de `TAMPER_ALARM` como causa de la categoría `ALTO RIESGO`.
-2. Escribir el importador del CSV y del Parquet al modelo del proyecto, con el mapeo de eventos de la tabla de arriba.
-3. Implementar el balance mensual en el monolito y en la distribuida, y comprobar que ambos reproducen enero con tolerancia de 0.01 %.
-4. Hacer configurable el umbral de clasificación (valor inicial 8 %) en los YAML de `src/*/config/`.
+1. ~~Confirmar la hipótesis de `TAMPER_ALARM`~~. Refutada; ver "Hallazgos sobre la clasificación".
+2. ~~Escribir el importador~~. Hecho en el monolito (`ImportadorDatosPiloto`); falta el de la distribuida.
+3. Balance mensual: hecho y validado en el monolito (enero 80/80 y año de 16 transformadores 192/192). Falta la distribuida.
+4. ~~Umbral configurable~~. `perdidas.umbral_critico_pct` en `application.yaml` y `arquitectura.yaml`.
 5. Medir tiempos de la versión distribuida sobre `anual_16_transformadores` para la comparación experimental del informe.
 6. Incorporar las cifras de este documento al informe y al anexo de uso de IA.
 
@@ -261,3 +277,498 @@ Si se confirma, el clasificador del proyecto debe incorporar la alarma como señ
 - `main` se mantiene estable; el trabajo va en `feat/...`, `fix/...` o `docs/...`.
 - Todo dato que se afirme en el informe debe poder rastrearse a un archivo del repositorio o a una consulta de este documento.
 - Antes de dar por buena una extracción, verificar los conteos de la sección de muestras. Un Parquet a medias tiene el tamaño correcto a la vista pero menos filas.
+
+---
+
+# Parte II. Desarrollo
+
+Esta parte es el plan de implementación. Empieza por el **monolito base**, que es la pieza más simple, sirve para entender los datos de punta a punta y es el control experimental contra el que se mide la arquitectura distribuida. Todo lo que diga "decisión" ya está tomado; lo que diga "pendiente" hay que confirmarlo antes de construir encima.
+
+## D1. Qué pide el enunciado, en términos de código
+
+Fuente: `docs/enunciado/Proyecto_Final_SmartGrid_AMI.pdf`, sección 2.4 (Fase 4) y sección 4 (entrega y sustentación).
+
+| # | Exigencia del enunciado | Módulo | Qué hay que poder demostrar |
+|---|---|---|---|
+| 1 | Monolito: recibir y procesar **de forma directa y síncrona** los datagramas del simulador, persistir lecturas y actualizar el estado de la red | `src/monolito-base` | Un datagrama entra, se guarda en PostgreSQL, cambia el estado del transformador y se responde ACK, todo en la misma llamada |
+| 2 | Monolito: análisis **secuencial** del año de mediciones, balance mensual y % de pérdidas | `src/monolito-base` | Reproduce `balance_mensual_referencia.csv` con tolerancia de 0.01 % |
+| 3 | Distribuida con los patrones de las Fases 2 y 3 | `src/arquitectura-distribuida` | Los mismos resultados, con los patrones reconocibles en el código |
+| 4 | Simulador concurrente de medidores, macromedidores y terminales con datagramas R12 y eventos críticos, contra **cualquiera** de las dos implementaciones | `src/simulador-ami` | Cambiar de destino sin cambiar el tráfico generado |
+| 5 | Balance por transformador **y por circuito**, con clasificación automática de críticos | Ambas | Tabla de transformadores y circuitos críticos por mes |
+| 6 | Consola que refleje en tiempo real el estado por **zona** | Ambas | Monolito por consulta periódica; distribuida por Observer |
+| 7 | Validación experimental en las mismas condiciones de hardware y red | Ambas + simulador | Latencia, throughput, success rate y missing rate en tiempo real; tiempo total y uso de recursos en el análisis anual |
+| 8 | Scripts de despliegue e instrucciones paso a paso para reproducir experimentos y cargar el dataset | Los tres | Otra persona puede repetir la corrida con el `README.md` |
+| 9 | Sustentación con demostración **en vivo** de ambas implementaciones | Los tres | Arranque con un solo script, sin pasos manuales frágiles |
+
+La rúbrica pone el 35 % en implementación, despliegue y validación experimental. El monolito no da puntos por sí solo: da la línea base sin la cual las gráficas comparativas no existen. Por eso debe ser **correcto y medible**, no sofisticado.
+
+## D2. Decisiones de base
+
+| # | Decisión | Justificación |
+|---|---|---|
+| 1 | **ZeroC Ice 3.7.10** como middleware en los tres módulos | Es el middleware visto en clase (ejemplo `helloworld`) y el que aparece en todos los entornos del Deployment de 5 nodos. Es la versión instalada en el portátil (`slice2java --version` → 3.7.10) |
+| 2 | **Un único contrato Slice** en `src/contrato/AMI.ice`, compilado por cada módulo | Satisface "las implementaciones solo comparten el formato del datagrama": se comparte el `.ice`, no clases de negocio. Si el simulador y las dos implementaciones no usan el mismo contrato, la comparación no es válida |
+| 3 | El monolito también recibe por **Ice en `tcp -p 9000`**, no por TCP crudo | El simulador queda idéntico para ambos destinos; solo cambia el endpoint. Así lo que se mide es la arquitectura (síncrono vs. broker), no el protocolo. Corrige lo que dicen `src/monolito-base/README.md` y `application.yaml` |
+| 4 | El monolito **no** usa broker, colas, Observer, Fork/Join ni gateway | Es el control experimental: "único proceso, sin colas asíncronas ni distribución de carga" |
+| 5 | Ice se toma de Maven (`com.zeroc:ice:3.7.10`) y cada módulo produce un **jar ejecutable con dependencias** (shadow) | En la PC de la U solo hace falta Java 21. No se instala nada ni se toca el sistema |
+| 6 | El jar se **compila en el portátil** y se copia a la U | En Ice 3.7 el plugin de Gradle necesita `slice2java` instalado, y en la U no se puede instalar. En el portátil sí está |
+| 7 | **PostgreSQL** para lecturas, topología, estado, alarmas y balances | Es lo que dice el Deployment (`JDBC :5432`) y lo que pide el enunciado ("persistiendo las lecturas en base de datos") |
+| 8 | Lectura de Parquet y CSV con **DuckDB JDBC** (`org.duckdb:duckdb_jdbc`) y carga a PostgreSQL con **`COPY ... FROM STDIN`** (`CopyManager` del driver) | Un solo jar, sin Hadoop ni instalación. `COPY` es órdenes de magnitud más rápido que `INSERT` fila a fila para 151 millones de filas |
+| 9 | Configuración en YAML con **SnakeYAML**; propiedades de Ice dentro del mismo YAML y pasadas a `InitializationData` | Regla de `src/README.md`: sin valores fijos en el código |
+| 10 | Consola del monolito con **`com.sun.net.httpserver`** del JDK y una página HTML que consulta cada `polling_ms` | Cero dependencias. El polling es el contraste deliberado con el Observer de la distribuida |
+| 11 | El **código** se comparte por Git (push en el portátil, `git pull` en la U); **ZeroTier** se usa para SSH, `scp` y el tráfico Ice y HTTP entre máquinas | Git deja trazabilidad; ZeroTier da una red privada entre el portátil y la PC de la U sin abrir puertos públicos |
+| 12 | Puertos siempre **mayores que 1024** en la U | Sin `sudo` no se puede abrir el 443. La consola HTTPS de la distribuida usará 8443 (ver D9) |
+
+### Dependencias previstas
+
+| Dependencia | Coordenada | Uso |
+|---|---|---|
+| Ice | `com.zeroc:ice:3.7.10` | Runtime de Ice |
+| Generación Slice | Tarea `Exec` propia (`compilarSlice`) que llama a `slice2java` | Se descartó el plugin `ice-builder`: es de 2020, depende igual de `slice2java` y la tarea propia se explica en tres líneas |
+| PostgreSQL | `org.postgresql:postgresql:42.7.4` | JDBC y `PGCopyOutputStream` para `COPY` |
+| DuckDB | `org.duckdb:duckdb_jdbc:1.1.3` | Leer Parquet y CSV del dataset en el importador (con `jdbc_stream_results=true`) |
+| YAML | `org.yaml:snakeyaml:2.3` | Configuración |
+| Pruebas | `org.junit.jupiter:junit-jupiter` 5.11.3 (BOM) | Pruebas unitarias |
+| Empaquetado | Plugin `com.gradleup.shadow` 8.3.5 | Jar con dependencias (`*-all.jar`) |
+
+Las versiones están fijadas en `src/build.gradle` y en el `build.gradle` de cada módulo. El build es un solo proyecto de Gradle en `src/` con un subproyecto por módulo; el contrato se compila dentro de cada subproyecto, así que no hay clases compartidas.
+
+## D3. Cómo se traducen los datos al modelo del sistema
+
+Esto es lo que el código debe respetar. Todo sale de la Parte I y de `data/README.md`.
+
+### Entidades
+
+| Entidad | Origen | Notas para el código |
+|---|---|---|
+| `Circuito` | `circuitos.csv` | 4 circuitos. La columna `zona` es la **zona del operador** (Comuna 2, 22, 3 y 8): de ahí salen las zonas de la consola, no de una lista escrita a mano |
+| `Transformador` | `transformadores.csv` | Tiene `circuit_id` y `macromedidor_id` (`MACRO-T-xxx`). 80 en total, 16 en la muestra anual |
+| `Medidor` | `medidores.csv` + macromedidores de `transformadores.csv` | Se guardan **los dos tipos** en la misma tabla con una marca `es_macromedidor`. Así se cumple la regla de integridad "todo `meter_id` de la telemetría existe" sin romper la separación inyectada / registrada |
+| `Lectura` | `telemetria.parquet` o datagrama del simulador | Los 7 campos de R12 |
+| `Alarma` | Lecturas con evento crítico | Ciclo `ABIERTA → ATENDIDA → NORMALIZADA` |
+| `EstadoTransformador` | Derivado de las lecturas | Último voltaje, última potencia, alarmas abiertas y color en la consola |
+| `BalanceMensual` | Calculado | Por transformador y mes; se agrega por circuito |
+| `ReporteCuadrilla` | `eventos_cuadrillas.csv` | Opcional para el monolito; sirve para la terminal de campo del simulador |
+
+### Reglas de traducción
+
+| Tema | Regla | Por qué |
+|---|---|---|
+| Nombres de columnas | El importador lee los nombres del dataset (`voltaje_rms`, `potencia_activa_kw`, ...) y el dominio usa los del contrato R12 | Tabla de equivalencias de `data/README.md` |
+| Eventos | `NORMAL → NORMAL`, `VOLTAGE_SAG → VOLTAGE_DIP`, `TAMPER_ALARM → TAMPER`. Un código desconocido se rechaza y se cuenta, no se descarta en silencio | Parte I, "Códigos de evento reales". `OVERLOAD` y `LAST_GASP` solo llegan desde el simulador |
+| Eventos críticos | `LAST_GASP` y `TAMPER` | Contrato R12 del `README.md` |
+| Zona horaria | El dataset no trae zona. Se interpreta como `America/Bogota` (UTC−5, sin horario de verano) y viaja en Ice como milisegundos desde época | R12 pide ISO-8601 con zona. Un `long` es más compacto y no se presta a errores de formato |
+| Energía mensual | `MAX(energia) − MIN(energia)` por medidor y mes, nunca suma | Parte I, "Trampas conocidas" |
+| Inyectada vs. registrada | Macromedidor (`MACRO-%`) = inyectada; resto = registrada | Parte I |
+| Clave de idempotencia | `(meter_id, timestamp)` | Un medidor produce una sola lectura por instante. Ver la inconsistencia I6 en D9 |
+| Umbral | 8 % configurable en YAML | Parte I, decisión 8 |
+
+## D4. Contrato Slice (borrador)
+
+Archivo: `src/contrato/AMI.ice`. Los nombres de las interfaces siguen los del Deployment (`IRecepcionDatagramas`) para que el código se pueda rastrear al diagrama. En Slice los enumeradores van en CamelCase; el mapeo al texto R12 (`VOLTAGE_DIP`, `LAST_GASP`) se hace en los bordes.
+
+```slice
+#pragma once
+
+module ami
+{
+    enum CodigoEvento { Normal, VoltageDip, Overload, LastGasp, Tamper };
+
+    // Datagrama R12. timestampMs: milisegundos desde época, hora de Bogotá en el origen.
+    struct Datagrama
+    {
+        string meterId;
+        string transformerId;
+        long timestampMs;
+        double voltageRms;
+        double activePower;
+        double cumulativeKwh;
+        CodigoEvento eventCode;
+    };
+    sequence<Datagrama> LoteDatagramas;
+
+    enum ResultadoAck { Aceptado, Duplicado, Rechazado };
+
+    struct Ack
+    {
+        ResultadoAck resultado;
+        string detalle;          // motivo del rechazo; vacío si se aceptó
+        long procesadoMs;        // instante en que el servidor terminó de guardar
+    };
+    sequence<Ack> LoteAcks;
+
+    // Entrada de todos los datagramas. Puerto 9000 en ambas implementaciones.
+    interface IRecepcionDatagramas
+    {
+        Ack enviar(Datagrama d);
+        LoteAcks enviarLote(LoteDatagramas lote);
+    };
+};
+```
+
+| Decisión del contrato | Motivo |
+|---|---|
+| `Duplicado` es una respuesta válida, no un error | El emisor reintenta los críticos; un reintento que ya estaba guardado debe recibir ACK para que deje de reintentar |
+| `Rechazado` en el ACK en vez de lanzar excepción | En un lote, un datagrama inválido no debe tumbar los demás |
+| `enviarLote` | Una llamada remota por lectura limita el throughput por la latencia de red, sobre todo por ZeroTier. El lote permite medir ambas cosas |
+| Sin campo de origen (medidor, macro, terminal) | R12 tiene 7 campos. Si la terminal de campo necesita algo más, se agrega una operación aparte (`reportarEventoCampo`), no un campo nuevo en el datagrama. Pendiente P5 |
+
+La distribuida agregará al mismo archivo (o a otro `.ice` del mismo módulo `ami`) las interfaces `IEjecucionBalance` e `IConsultaIndicadores` del Deployment. El monolito no las necesita: el balance se lanza por línea de comandos o desde la consola.
+
+## D5. Diseño del monolito base
+
+### Estructura
+
+```text
+src/
+├── contrato/
+│   └── AMI.ice
+└── monolito-base/
+    ├── build.gradle
+    ├── settings.gradle
+    ├── gradlew, gradle/wrapper/          Wrapper: en la U no hace falta Gradle
+    ├── config/application.yaml
+    ├── sql/esquema-monolito.sql
+    ├── scripts/                          Arranque, parada, importación y despliegue
+    └── src/
+        ├── main/java/co/edu/icesi/ami/monolito/
+        │   ├── Aplicacion.java           main con subcomandos: servir | importar | balance | validar
+        │   ├── config/                   Lectura del YAML y propiedades de Ice
+        │   ├── dominio/                  Lectura, CodigoEvento, Circuito, Transformador, Medidor,
+        │   │                             Alarma, EstadoTransformador, BalanceMensual
+        │   ├── ingesta/                  RecepcionDatagramasI (servant Ice), ValidadorDatagrama,
+        │   │                             TraductorDatagrama (Slice → dominio)
+        │   ├── topologia/                CatalogoTopologia: circuitos, transformadores y medidores en memoria
+        │   ├── estado/                   EstadoRed: estado por transformador y circuito
+        │   ├── persistencia/             RepositorioLecturas, RepositorioAlarmas,
+        │   │                             RepositorioTopologia, RepositorioBalance (JDBC)
+        │   ├── importacion/              ImportadorDatosPiloto, MapeoEventosDataset
+        │   ├── analitica/                CalculadorBalanceSecuencial, ClasificadorPerdidas y sus estrategias,
+        │   │                             ValidadorContraReferencia
+        │   ├── consola/                  ServidorConsola (HTTP), controladores JSON
+        │   └── metricas/                 RegistroMetricas → CSV
+        ├── main/resources/consola/       index.html, app.js, estilos.css
+        └── test/java/...                 Pruebas unitarias con datos sintéticos
+```
+
+### Subcomandos
+
+| Comando | Qué hace |
+|---|---|
+| `servir --config config/application.yaml` | Levanta el adaptador Ice en `:9000` y la consola en `:8080` |
+| `importar --config ... --origen <carpeta de muestra>` | Crea el esquema si falta, carga topología y telemetría histórica |
+| `balance --config ... --anio 2025` | Calcula el balance anual secuencial, clasifica y guarda; imprime tiempo total y filas leídas |
+| `validar --config ... --referencia <balance_mensual_referencia.csv>` | Compara el último balance contra la referencia y falla si alguna diferencia supera la tolerancia |
+
+### Flujo de un datagrama (síncrono)
+
+```text
+Simulador ──Ice enviar()──▶ RecepcionDatagramasI (hilo del pool de Ice)
+                              1. ValidadorDatagrama: medidor y transformador existen, valores en rango
+                              2. TraductorDatagrama: Slice → Lectura del dominio
+                              3. BEGIN
+                                   INSERT INTO lectura_tiempo_real ... ON CONFLICT DO NOTHING
+                                   si es crítico: INSERT INTO alarma ... ON CONFLICT DO NOTHING
+                                   UPDATE estado_transformador
+                                 COMMIT
+                              4. EstadoRed en memoria se actualiza
+                              5. RegistroMetricas: tiempo desde la llegada hasta el COMMIT
+                            ◀──── Ack(Aceptado | Duplicado | Rechazado)
+```
+
+El ACK se responde **después** del `COMMIT`. Si la base de datos está lenta, el simulador lo nota: ese es justamente el costo del acoplamiento que la distribuida debe mejorar.
+
+**Pool de hilos de Ice.** `Ice.ThreadPool.Server.Size` va en el YAML. Recomendación: **1** en la línea base, porque representa literalmente el procesamiento síncrono y sin distribución de carga que pide el enunciado. Se documenta en el informe como amenaza a la validez y, si hay tiempo, se corre también con 4 para mostrar la sensibilidad. Pendiente P3.
+
+### Esquema de base de datos (`sql/esquema-monolito.sql`)
+
+| Tabla | Columnas principales | Clave / índice | Comentario |
+|---|---|---|---|
+| `circuito` | `circuit_id`, `nombre`, `subestacion_id`, `zona`, `tension_kv` | PK `circuit_id` | |
+| `transformador` | `transformer_id`, `circuit_id`, `macromedidor_id`, `capacidad_kva`, `latitud`, `longitud`, `barrio` | PK `transformer_id` | |
+| `medidor` | `meter_id`, `transformer_id`, `tipo_usuario`, `estrato`, `latitud`, `longitud`, `es_macromedidor` | PK `meter_id` | Incluye los 80 (o 16) macromedidores |
+| `lectura_historica` | `meter_id`, `transformer_id`, `ts timestamptz`, `voltaje_rms real`, `potencia_kw real`, `energia_kwh double precision`, `codigo_evento smallint` | Sin PK ni índices | El dataset del año. El balance del monolito la recorre completa, así que un índice no se usaría; una PK sobre 151 millones de filas cuesta varios GB y ralentiza el `COPY`. El dataset ya viene limpio |
+| `lectura_tiempo_real` | Mismas columnas + `recibido_en` | PK `(meter_id, ts)` | Lo que llega del simulador. La PK es la idempotencia |
+| `alarma` | `id`, `meter_id`, `transformer_id`, `ts`, `codigo_evento`, `estado`, `abierta_en`, `cerrada_en` | `UNIQUE (meter_id, ts, codigo_evento)` | |
+| `estado_transformador` | `transformer_id`, `ultimo_ts`, `ultimo_voltaje`, `ultima_potencia`, `alarmas_abiertas`, `estado` | PK `transformer_id` | La consola lee de aquí |
+| `balance_mensual` | `anio`, `mes`, `transformer_id`, `circuit_id`, `energia_inyectada`, `energia_registrada`, `perdidas_kwh`, `porcentaje`, `clasificacion`, `id_corrida` | PK `(id_corrida, anio, mes, transformer_id)` | |
+| `corrida_balance` | `id_corrida`, `implementacion`, `inicio`, `fin`, `filas_leidas`, `duracion_ms`, `estrategia`, `umbral` | PK `id_corrida` | Evidencia para la Sección 5 |
+
+Separar `lectura_historica` de `lectura_tiempo_real` tiene una segunda ventaja: las lecturas del simulador nunca contaminan el balance que se valida contra la referencia.
+
+La tabla histórica del monolito **no se particiona**. El particionado por mes es una decisión de la distribuida (`AlmacenHistoricoParticionado` del Deployment) y forma parte de lo que se compara.
+
+### Balance anual secuencial
+
+1. Una sola consulta en streaming: `SELECT meter_id, transformer_id, ts, energia_kwh FROM lectura_historica`, con `autocommit` apagado y `fetchSize` de 10.000 para que PostgreSQL entregue por cursor y no cargue todo en memoria.
+2. Un solo hilo recorre las filas y mantiene en un `HashMap` el mínimo y el máximo de energía por `(meter_id, mes)`.
+3. Al terminar: energía por medidor y mes = máximo − mínimo; inyectada = macromedidor del transformador; registrada = suma de los demás; pérdidas y porcentaje con la fórmula del enunciado.
+4. Agregado por circuito: suma de inyectadas y de registradas de sus transformadores, y porcentaje del circuito.
+5. Clasificación con la estrategia configurada; se guarda todo en `balance_mensual` con su `id_corrida`.
+
+**Por qué el cálculo se hace en Java y no con `GROUP BY` en SQL:** PostgreSQL paraleliza las agregaciones por su cuenta (`max_parallel_workers_per_gather`), y eso mezclaría paralelismo dentro de la "línea base secuencial". Recorrer las filas en un hilo es la versión honesta del monolito. Por la misma razón, la sesión del monolito fija `SET max_parallel_workers_per_gather = 0`.
+
+**Memoria:** el mapa tiene como máximo 720 medidores × 12 meses = 8.640 entradas. No hay riesgo de memoria aunque se lean 756 millones de filas.
+
+### Patrones de diseño en el monolito
+
+El monolito no aplica los patrones arquitectónicos de distribución (es el control), pero sí puede y debe estar bien diseñado por dentro. Cada patrón tiene que resolver algo concreto; no se ponen patrones de adorno.
+
+| Patrón | Dónde | Qué resuelve |
+|---|---|---|
+| Arquitectura en capas (estilo) | Paquetes `ingesta` → `estado` / `analitica` → `persistencia` | Una capa solo llama a la de abajo. Es el estilo del monolito y el punto de partida del refinamiento |
+| Repository | `persistencia/Repositorio*` | Aísla el SQL del dominio. Permite probar la analítica con repositorios en memoria |
+| Strategy | `analitica/ClasificadorPerdidas` con `ClasificacionPorUmbral` y `ClasificacionPorUmbralYAlarma`, elegida en el YAML | Resuelve la hipótesis pendiente de `TAMPER_ALARM` (Parte I) sin cambiar el calculador: si se confirma, solo se cambia la estrategia |
+| Adapter | `importacion/MapeoEventosDataset` y `ingesta/TraductorDatagrama` | Adaptan dos formatos externos (CSV/Parquet del dataset y structs de Slice) al mismo modelo de dominio |
+| Servant y proxy de Ice | `ingesta/RecepcionDatagramasI` y el `IRecepcionDatagramasPrx` del simulador | Es el patrón Proxy remoto que trae Ice: el simulador llama como si fuera local. Se menciona porque es lo que permite que el simulador sea el mismo para ambas implementaciones |
+
+Patrones que **no** van en el monolito y por qué:
+
+| Patrón | Dónde aparece en cambio | Qué se pierde en el monolito (lo que se mide) |
+|---|---|---|
+| Broker y Asynchronous Queuing | Distribuida, `BusEventosAMI` | Sin cola, una ráfaga se convierte en latencia o en timeouts del simulador |
+| Reliable Messaging del lado servidor (cola durable, cola muerta) | Distribuida | Si el proceso cae, lo que no alcanzó a guardarse se pierde; el simulador lo ve como missing |
+| Observer | Distribuida, `PublicadorTiempoReal` | La consola se entera con hasta `polling_ms` de atraso |
+| Fork/Join | Distribuida, `CalculadorBalanceEnergetico` | El balance usa un solo núcleo |
+| Proxy de gateway | Distribuida, `APIServiciosExternos` | No hay acceso para terceros |
+
+### Consola del monolito
+
+| Ruta | Respuesta |
+|---|---|
+| `GET /` | `index.html`: tabla por zona con circuitos y transformadores coloreados por estado, y lista de alarmas abiertas |
+| `GET /api/zonas` | Las 4 zonas de `circuitos.csv` |
+| `GET /api/estado?zona=...` | Estado de los transformadores de esa zona |
+| `GET /api/alarmas?estado=ABIERTA` | Alarmas |
+| `GET /api/balance?anio=2025` | Último balance por transformador y circuito, con críticos marcados |
+| `GET /api/metricas` | Contadores de la corrida actual |
+
+La página hace `fetch` cada `consola.polling_ms` (5.000 ms en `application.yaml`). La consola no tiene usuarios ni sesiones en el monolito; la autenticación es parte de la distribuida.
+
+### Métricas
+
+| Métrica | Dónde se mide | Archivo |
+|---|---|---|
+| Tiempo de procesamiento por datagrama (llegada → `COMMIT`) | Servidor | `resultados/monolito.csv` |
+| Throughput (datagramas aceptados por segundo) | Servidor, por intervalo de `intervalo_reporte_s` | `resultados/monolito.csv` |
+| Aceptados, duplicados y rechazados | Servidor | `resultados/monolito.csv` |
+| Latencia de extremo a extremo (envío → ACK) | Simulador | `resultados/simulador.csv` |
+| Missing rate (timeouts sin ACK) | Simulador | `resultados/simulador.csv` |
+| Tiempo total del balance, filas leídas | Servidor | Tabla `corrida_balance` y `resultados/balance.csv` |
+| CPU y memoria del balance | `/usr/bin/time -v` sobre el subcomando, más `OperatingSystemMXBean` | `resultados/balance-recursos.txt` |
+
+Los tiempos se toman con `System.nanoTime()`. Las latencias se guardan crudas y los percentiles (p50, p95, p99) se calculan después con Python, no dentro del servidor.
+
+## D6. Simulador mínimo (necesario para probar el monolito)
+
+No se puede probar la ingesta sin simulador, así que una versión mínima se construye en paralelo con el monolito. La versión completa (terminales, fallos inducidos) puede crecer después.
+
+| Aspecto | Decisión |
+|---|---|
+| Identificadores | Lee `medidores.csv` y `transformadores.csv` de la muestra, así todo datagrama apunta a un medidor que existe |
+| Concurrencia | Un `ExecutorService` de N hilos; cada hilo maneja un subconjunto de medidores (Producer + Thread pool del Deployment) |
+| Energía | Cada medidor simulado mantiene su acumulado y lo incrementa según la potencia, para que los datos sean coherentes |
+| Eventos | Probabilidades de `simulacion.yaml`, más la opción de forzar N eventos críticos |
+| Modos | `nominal` (ritmo fijo), `rafaga` (N datagramas por segundo durante T segundos) y `replay` (reenvía filas reales del Parquet a velocidad acelerada) |
+| Reintento | Los críticos se reintentan con espera exponencial hasta recibir ACK; los normales no. Es igual para ambos destinos |
+| Destino | `--target monolith` o `--target distributed` solo cambia el proxy Ice (`IRecepcionDatagramas:tcp -h <host> -p 9000`) |
+| Semilla | `seed` del YAML, para repetir corridas |
+
+## D7. Despliegue en la PC de la U por ZeroTier
+
+### Topología para el monolito
+
+```text
+Portátil (ZeroTier)                          PC de la U 10.147.20.65 (ZeroTier)
+┌───────────────────────────┐                ┌──────────────────────────────────────┐
+│ Código y build (Gradle)   │── git push ───▶│ GitHub ◀── git pull (opcional)        │
+│ monolito-base-all.jar     │── scp ────────▶│ ~/ami_miguel/app/                    │
+│ simulador-ami-all.jar     │                │   java -jar monolito-base-all.jar    │
+│ Navegador                 │── HTTP :8080 ─▶│     Ice tcp :9000   HTTP :8080       │
+│ Simulador (pruebas)       │── Ice  :9000 ─▶│   PostgreSQL :5432 (solo localhost)  │
+└───────────────────────────┘                └──────────────────────────────────────┘
+```
+
+### Carpetas en la U
+
+| Ruta | Contenido |
+|---|---|
+| `~/ami_miguel/app/` | Jar, `config/`, `scripts/`, `sql/` |
+| `~/ami_miguel/salida/` y las muestras ya extraídas | Datos de entrada del importador. **Verificar que siguen existiendo**; si se borraron, copiarlas desde `data/raw/muestra_ami/` del portátil con `scp` |
+| `~/ami_miguel/pgdata/` | Datos de PostgreSQL si hay que levantarlo en espacio de usuario |
+| `~/ami_miguel/resultados/` | CSV de métricas de cada corrida |
+| `~/ami_miguel/logs/` y `~/ami_miguel/run/` | Logs y archivos PID |
+
+Nada se escribe dentro de `dataset_anual_completo/` (Parte I, reglas duras).
+
+### Paso 0: diagnóstico de la U (solo lectura)
+
+Antes de escribir los scripts hay que saber qué ofrece la máquina. Guardar en `scripts/diagnostico-u.sh` y ejecutar allá:
+
+```bash
+java -version
+which psql postgres pg_ctl initdb docker
+docker ps            # solo indica si la cuenta está en el grupo docker
+nproc; free -g; df -h "$HOME"
+ss -ltn              # puertos ya ocupados (5432, 9000, 8080)
+uptime               # carga de otros usuarios
+```
+
+| Resultado | Qué hacer |
+|---|---|
+| Java 21 presente | Usarlo |
+| Sin Java 21 | JDK portátil (tarball de Temurin 21) en `~/ami_miguel/tools/jdk`, igual que se hizo con DuckDB |
+| PostgreSQL corriendo y con cuenta disponible | Usarlo con bases `ami_monolito` (y luego `ami_series`, `ami_cod`) |
+| Binarios de PostgreSQL pero sin servidor | `initdb -D ~/ami_miguel/pgdata` y `pg_ctl -D ... -o "-p 5432 -k ~/ami_miguel/run" start`, en espacio de usuario |
+| Docker usable sin `sudo` | `docker run postgres:16` con volumen en `~/ami_miguel/pgdata` |
+| Nada de lo anterior | Binarios portátiles de PostgreSQL 16 en `~/ami_miguel/tools/` (sin instalar en el sistema). Decidir con el equipo; pendiente P1 |
+
+### Paso a paso de un despliegue
+
+1. En el portátil: `cd src/monolito-base && ./gradlew test shadowJar`.
+2. `scripts/desplegar.sh`: copia jar, `config/`, `sql/` y `scripts/` a `swarch@10.147.20.65:~/ami_miguel/app/` con `scp` o `rsync`.
+3. En la U: `scripts/importar.sh <muestra>` (una vez por muestra; con `nohup` y log, porque la carga anual tarda).
+4. En la U: `scripts/iniciar.sh` levanta el servidor con `nohup`, guarda el PID en `run/monolito.pid` y el log en `logs/`.
+5. Desde el portátil: `nc -vz 10.147.20.65 9000` y `nc -vz 10.147.20.65 8080`. Si no conectan, hay firewall en la U y no se puede abrir sin `sudo`: en ese caso el simulador se corre en la misma U y la consola se ve con un túnel SSH (`ssh -L 8080:localhost:8080 swarch@10.147.20.65`).
+6. Abrir `http://10.147.20.65:8080` (o `http://localhost:8080` con el túnel).
+7. `scripts/detener.sh` usa el PID; nunca `pkill java`, porque la máquina es compartida.
+
+### Condiciones de las pruebas experimentales
+
+- El enunciado pide **las mismas condiciones de hardware y red** para ambas implementaciones. Lo que se haga con el monolito se repite igual con la distribuida.
+- ZeroTier agrega latencia y variación. Medirla con `ping -c 100` antes de cada sesión y registrarla. Para las corridas finales es preferible que el simulador corra en otra PC de la U de la misma red local, o en la misma PC con la limitación documentada.
+- La máquina es compartida: registrar `uptime` antes y después de cada corrida y descartar corridas con carga ajena alta.
+- Cada escenario se repite al menos 3 veces; se reportan media y desviación.
+
+## D8. Plan de acción por fases
+
+El orden empieza por los datos y la analítica porque no dependen del simulador ni de la red, y son la forma más rápida de comprobar que el modelo está bien entendido. La ingesta en tiempo real va después.
+
+El estado de cada fase está en D13.
+
+| Fase | Trabajo | Entregable | Criterio de aceptación |
+|---|---|---|---|
+| **F0. Preparación** | Rama `feat/monolito-base`. Wrapper de Gradle. `src/contrato/AMI.ice`. Esqueleto del módulo con `Aplicacion` y lectura del YAML. Ejecutar el diagnóstico de la U | Proyecto que compila y genera el jar; informe del diagnóstico en este archivo | `./gradlew build` pasa; el jar arranca e imprime la configuración; se sabe con qué Java y qué PostgreSQL se cuenta en la U |
+| **F1. Dominio y mapeos** | Clases de `dominio`, `MapeoEventosDataset`, `TraductorDatagrama`, `ValidadorDatagrama` | Paquetes `dominio`, `importacion`, `ingesta` (sin red) | Pruebas unitarias: los 3 códigos del dataset mapean bien, un código desconocido se rechaza, `MACRO-` se reconoce, la zona horaria convierte bien |
+| **F2. Persistencia e importación** | `esquema-monolito.sql`, repositorios, `ImportadorDatosPiloto` con DuckDB + `COPY` | Subcomando `importar` | Con `dev_200k`: 200.000 filas. Con la muestra anual: 151.372.800 filas, 1.051.200 por identificador, 16.819.200 de macromedidores y 134.553.600 de clientes (tabla de comprobaciones de la Parte I). Se anota el tiempo de carga |
+| **F3. Balance secuencial y validación** | `CalculadorBalanceSecuencial`, estrategias de clasificación, `ValidadorContraReferencia`. Ejecutar la consulta de la hipótesis `TAMPER_ALARM` (Parte I) | Subcomandos `balance` y `validar` | Enero con los 80 transformadores: diferencia ≤ 0.01 % en los 80 casos y clasificación igual a la referencia. Muestra anual: 192 filas, todas dentro de la tolerancia. Tiempo total y recursos registrados |
+| **F4. Ingesta síncrona por Ice** | `RecepcionDatagramasI`, `EstadoRed`, alarmas, `RegistroMetricas` | Subcomando `servir` con Ice en `:9000` | Un cliente de prueba envía un datagrama → queda en `lectura_tiempo_real`, cambia `estado_transformador` y recibe `Aceptado`. El mismo datagrama otra vez → `Duplicado`. Un `LastGasp` → alarma abierta. Medidor inexistente → `Rechazado` |
+| **F5. Simulador mínimo** | `src/simulador-ami` con modos `nominal` y `rafaga` | Jar del simulador | 128 medidores + 16 macromedidores durante 60 s contra el monolito; el CSV de métricas cuadra con lo que registró el servidor |
+| **F6. Consola por polling** | `ServidorConsola`, endpoints JSON, página HTML | Consola en `:8080` | Con el simulador corriendo, la consola muestra el cambio de estado y la alarma en menos de `polling_ms` + 1 s, filtrando por zona |
+| **F7. Despliegue en la U y corrida piloto** | Scripts `desplegar`, `importar`, `iniciar`, `detener`, `correr-experimento` | Monolito funcionando en la U, con el simulador por ZeroTier | Arranque desde cero siguiendo solo el `README.md` del módulo. Primera tabla de resultados: carga nominal, ráfaga y balance anual |
+| **F8. Corrección de documentación** | Resolver las inconsistencias de D9 | `README.md`, `src/README.md`, READMEs y YAML de cada módulo | Ningún documento contradice el Deployment de 5 nodos |
+| **F9. Arquitectura distribuida** | Fuera del alcance de esta parte; se planifica cuando el monolito pase F7 | Plan propio en este archivo | El simulador y el contrato no cambian |
+
+### Escenarios experimentales previstos (se definen en detalle en F7)
+
+| Escenario | Variable | Métricas |
+|---|---|---|
+| Carga nominal | 144 medidores, 1 datagrama cada 30 s acelerado al ritmo configurado | Latencia, throughput, success rate |
+| Ráfagas | 100, 500, 1.000 y 5.000 datagramas por segundo durante 60 s | Latencia p95/p99, missing rate |
+| Eventos críticos | N `LastGasp` y `Tamper` forzados durante una ráfaga | Entregados vs. enviados, tiempo hasta verlos en la consola |
+| Fallo inducido | Detener el proceso (o la base de datos) durante 10 s en plena carga | Datagramas perdidos y tiempo de recuperación |
+| Análisis anual | Muestra anual de 16 transformadores (y mes completo de 80) | Tiempo total, CPU, memoria, filas por segundo |
+
+## D9. Inconsistencias detectadas en la documentación actual
+
+Se corrigen en la fase F8, pero cualquier agente debe conocerlas para no construir sobre lo que está mal.
+
+| # | Dónde | Qué dice | Qué dice el Deployment de 5 nodos (`CAMBIOS_DEPLOYMENT_PROYECTO_FINAL.md`) | Corrección |
+|---|---|---|---|---|
+| I1 | `README.md` (Tecnologías, Requisitos, Arquitectura, Puesta en marcha) | Broker AMQP (RabbitMQ o ActiveMQ Artemis), puerto 5672 | Broker como patrón sobre ZeroC Ice, sin AMQP | Cambiar a ZeroC Ice 3.7.10 y quitar AMQP |
+| I2 | `README.md` y `src/arquitectura-distribuida/README.md` | Maestro-trabajadores, `TrabajadorBalance`, puerto 7000 | Fork/Join dentro del nodo Analítica anual, Ice en `:10001` | Reemplazar por Fork/Join |
+| I3 | `src/README.md` (Puertos) | 5672, 7000, 443 | Ice `:9000`, `:10000`, `:10001`; HTTPS/WSS; JDBC `:5432` | Rehacer la tabla. Usar 8443 en vez de 443 en la U (sin `sudo`) |
+| I4 | `src/monolito-base/README.md` y `application.yaml` | Ingesta por "TCP" con `conexiones_simultaneas` | Ice `tcp :9000` | Configurar el adaptador Ice y su pool |
+| I5 | `src/arquitectura-distribuida/config/arquitectura.yaml` | `broker.url: amqp://...`, trabajadores en 7001–7004, zonas `zona-norte`, `zona-sur`, ... | Ice; Fork/Join; zonas reales | Rehacer el YAML. Las zonas salen de `circuitos.csv` (Comunas 2, 22, 3 y 8) |
+| I6 | `README.md` vs. `CAMBIOS_DEPLOYMENT_PROYECTO_FINAL.md` (9.3) | Clave de idempotencia `(meter_id, timestamp)` vs. `meter_id + timestamp + event_code` | — | Unificar en `(meter_id, timestamp)` para lecturas; para alarmas, `(meter_id, timestamp, event_code)` |
+| I7 | `src/simulador-ami/config/simulacion.yaml` | 100 medidores, 10 macromedidores, 5 terminales genéricos | — | Leer la topología real de la muestra (128 + 16, o 640 + 80) |
+| I8 | `README.md`, "Dataset y cálculo de pérdidas" | "El valor inicial propuesto es 8 % y se ajusta con el dataset real" | — | Ya está validado: cualquier umbral entre 3.64 % y 16.71 % reproduce la referencia (Parte I) |
+| I9 | `README.md`, Estado del proyecto | Arquitectura con RabbitMQ en el esquema de texto | Diagrama de 5 nodos | Actualizar el esquema y la tabla de patrones (agregar Producer-Consumer, Thread pool y Fork/Join; quitar maestro-trabajadores) |
+
+## D10. Decisiones pendientes
+
+| # | Pendiente | Cómo se resuelve | Bloquea |
+|---|---|---|---|
+| P1 | Qué PostgreSQL usar en la U | Ejecutar `scripts/diagnostico-u.sh` allá. Si hay binarios en `/usr/lib/postgresql/*/bin`, `scripts/postgres-usuario.sh` levanta un clúster propio sin `sudo` (así se hizo en el portátil, puerto 5433) | F7 |
+| P2 | Si `~/ami_miguel/salida/` y las muestras siguen en la U | `ls -la ~/ami_miguel` | F7 |
+| P3 | Tamaño del pool de hilos de Ice en el monolito | **Resuelto: 1** (`Ice.ThreadPool.Server.Size` en `application.yaml`). Se documenta como amenaza a la validez; se puede subir para un análisis de sensibilidad | — |
+| P4 | Hipótesis `TAMPER_ALARM` → `ALTO RIESGO` | **Resuelto: refutada.** Estrategia por defecto `umbral` (Parte I, "Hallazgos sobre la clasificación") | — |
+| P5 | Cómo envía la terminal de campo sus reportes | Operación `reportarEventoCampo` aparte o datagrama `Tamper` con el `meter_id` afectado | Simulador completo (no bloquea el monolito) |
+| P6 | Si hay una segunda PC en la U para correr el simulador | Preguntar al profesor | Calidad de las mediciones de F7 |
+| P7 | Si el broker de la distribuida usa IceStorm o un `BusEventosAMI` propio sobre Ice | Se decide al planificar F9. IceStorm no tiene colas durables, así que la durabilidad tendría que construirse aparte | F9 |
+| P8 | Volumen del análisis anual en la U | **Medido: la muestra anual ocupa 11 GB** en `lectura_historica` (sin índices). Verificar el espacio libre en la U con el diagnóstico | F7 con la muestra anual |
+
+## D11. Riesgos
+
+| Riesgo | Efecto | Mitigación |
+|---|---|---|
+| No hay PostgreSQL utilizable sin `sudo` | No se puede desplegar en la U | Las alternativas de D7 en orden; el código no depende de cómo se levantó el servidor |
+| Firewall en la U bloquea 9000 u 8080 | El simulador desde el portátil no conecta | Túnel SSH y simulador en la misma red de la U |
+| La carga de 151 millones de filas tarda horas o llena el disco | Retraso en F2 y F3 | Avanzar con `dev_200k` y con un mes de la muestra anual; `COPY` y el índice después de la carga; medir el espacio antes |
+| El plugin de Ice no funciona con Gradle 8.12 | No compila el contrato | Tarea `Exec` con `slice2java` (D2) |
+| ZeroTier introduce variación en las latencias | Resultados ruidosos | Medir el RTT base, repetir corridas y correr el simulador en la red de la U cuando sea posible |
+| Máquina compartida con carga ajena | Mediciones no comparables | Registrar `uptime`, repetir y descartar corridas contaminadas |
+| La sustentación en vivo falla por pasos manuales | Penaliza el 35 % de implementación | Scripts de arranque probados desde cero antes de la fecha |
+
+## D12. Convenciones de código
+
+- Java 21, Gradle 8.12 con wrapper, paquete `co.edu.icesi.ami.<modulo>` (`monolito`, `distribuida`, `simulador`).
+- Nombres de clases, métodos, variables, logs y comentarios en español, sin emojis; los nombres de los campos R12 se mantienen como en el contrato (`meterId`, `voltageRms`, ...).
+- Los nombres de los componentes del Deployment se usan tal cual cuando existe el equivalente (`IRecepcionDatagramas`, `ImportadorDatosPiloto`, `CalculadorBalanceEnergetico` en la distribuida), para que el código se rastree al diagrama.
+- Nada de valores fijos: puertos, rutas, umbrales y tamaños de pool vienen del YAML.
+- Cada fase termina con sus pruebas pasando y con este archivo actualizado (decisiones, cifras medidas y pendientes resueltos).
+- Commits por fase, por ejemplo `Feat(Monolito): importador de telemetria con COPY` o `Feat(Contrato): define IRecepcionDatagramas en Slice`.
+
+## D13. Estado de la implementación (2026-11-16)
+
+Rama `feat/monolito-base`. Todo se probó en el portátil (16 núcleos, 15 GB de RAM, PostgreSQL 17 de usuario en el puerto 5433).
+
+| Fase | Estado | Evidencia |
+|---|---|---|
+| F0. Preparación | Hecha en el portátil. Falta correr `scripts/diagnostico-u.sh` en la U | `src/settings.gradle`, `src/build.gradle`, `src/contrato/AMI.ice` |
+| F1. Dominio y mapeos | Hecha | 24 pruebas unitarias del monolito |
+| F2. Persistencia e importación | Hecha | Conteos exactos en las tres muestras (tabla de abajo) |
+| F3. Balance y validación | Hecha | Enero 80/80 y año de 16 transformadores 192/192 |
+| F4. Ingesta Ice síncrona | Hecha | Aceptado, Duplicado y Rechazado comprobados con un cliente Ice en Python |
+| F5. Simulador mínimo | Hecho, sin terminales de campo (P5) | 6 pruebas unitarias; corridas nominal, ráfaga y con fallo inducido |
+| F6. Consola por polling | Hecha | `GET /api/zonas`, `/api/estado`, `/api/alarmas`, `/api/balance`, `/api/metricas`; ciclo de alarmas por `POST` |
+| F7. Despliegue en la U | Scripts listos (`desplegar.sh`, `iniciar.sh`, `detener.sh`, `importar.sh`, `postgres-usuario.sh`, `diagnostico-u.sh`); falta ejecutarlos en la U | — |
+| F8. Documentación | Hecha: I1 a I9 corregidas | `README.md`, `src/README.md`, READMEs y YAML de los módulos |
+| F9. Distribuida | Pendiente | — |
+
+### Resultados medidos en el portátil (referencia, no son los del informe)
+
+Los resultados del informe deben salir de la U, con las dos implementaciones en las mismas condiciones.
+
+| Medición | Resultado |
+|---|---|
+| Importación de enero (64.281.600 filas, Parquet → `COPY`) | 120 s; 89.280 filas por identificador en los 720 |
+| Importación de la muestra anual (151.372.800 filas) | 273 s; 1.051.200 filas por identificador en los 144; 16.819.200 de macromedidores y 134.553.600 de clientes; eventos: 151.365.075 NORMAL, 7.680 VOLTAGE_DIP, 45 TAMPER |
+| Balance secuencial de enero | 48,4 s (1,33 millones de filas/s) |
+| Balance secuencial de la muestra anual | 113,9 s (1,33 millones de filas/s); 42 transformador-mes críticos, 35 circuito-mes críticos |
+| Validación enero | 80/80; diferencia máxima 0,0018 % en inyectada y 0,0013 % en registrada |
+| Validación anual | 192/192; diferencia máxima 0,0018 % en inyectada y 0,0013 % en registrada |
+| Ingesta nominal (144 dispositivos, 144 datagramas/s, 15 s) | 2.160/2.160 confirmados, p50 3,1 ms, p99 11,7 ms |
+| Ráfaga a 3.000 datagramas/s (8 hilos, lote 1, 15 s) | Throughput real 2.709/s (techo del monolito con un hilo de Ice), success rate 1,0, p50 2,8 ms, p99 4,2 ms |
+| Fallo inducido (servidor detenido unos 3 s en una ráfaga de 500/s) | Missing rate 12,7 % (1.199 normales perdidos); 45 de 45 críticos confirmados gracias a los reintentos |
+
+### Lo que se aprendió al implementar
+
+| Trampa | Qué pasa | Qué hacer |
+|---|---|---|
+| El wrapper de Gradle no descarga en esta red | `services.gradle.org` redirige a un host que no responde | Usar el Gradle 8.12 instalado (`gradle ...`); el wrapper queda para quien tenga acceso |
+| `/usr/bin/time` no está instalado | `time -v` no sirve para medir memoria del balance | El comando `balance` registra memoria y núcleos en `resultados/balance.csv` |
+| DuckDB JDBC sin `jdbc_stream_results=true` | Materializa todo el resultado antes de entregar la primera fila (151 millones de filas en memoria) | Ya está en `ImportadorDatosPiloto` |
+| El dataset no trae zona horaria | Un `timestamp` interpretado en UTC mueve las lecturas del borde de mes y rompe el balance | Las sesiones JDBC fijan `TimeZone = 'America/Bogota'`; `COPY` y `EXTRACT(MONTH ...)` usan esa zona |
+| `new EnumMap<>(mapa)` con un mapa vacío | Lanza `IllegalArgumentException` | `new EnumMap<>(Clase.class)` y luego `putAll` |
+| Un gancho de apagado que no espera | Con `kill` se pierden las últimas filas de las métricas | El gancho espera a que `servir` cierre todo (`CountDownLatch`) |
+| `initdb --auth=trust` | En una máquina compartida cualquier usuario entra por TCP a localhost | `--auth-local=trust --auth-host=scram-sha-256` y socket en carpeta `chmod 700` |
+| Repetir una corrida del simulador con timestamps simulados | Todo llega como `Duplicado` por la clave `(meter_id, timestamp)` | El simulador usa la hora real de envío, creciente por dispositivo |
+
+### Siguiente paso
+
+1. Correr `scripts/diagnostico-u.sh` en la U y resolver P1, P2 y P6.
+2. `scripts/desplegar.sh`, levantar PostgreSQL, importar enero y la muestra anual, y repetir allá la tabla de resultados.
+3. Definir el protocolo experimental final (escenarios de D8 con 3 repeticiones) y un script `correr-experimento.sh`.
+4. Planificar F9 (distribuida) empezando por P7 (IceStorm o `BusEventosAMI` propio).
+
