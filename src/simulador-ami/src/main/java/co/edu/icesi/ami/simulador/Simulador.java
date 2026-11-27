@@ -5,6 +5,8 @@ import co.edu.icesi.ami.simulador.config.ConfiguracionSimulador;
 import co.edu.icesi.ami.simulador.dispositivos.CargadorTopologia;
 import co.edu.icesi.ami.simulador.dispositivos.DispositivoSimulado;
 import co.edu.icesi.ami.simulador.eventos.SelectorEventos;
+import co.edu.icesi.ami.simulador.fiabilidad.IPersistEmisor;
+import co.edu.icesi.ami.simulador.fiabilidad.PersistirDatagramasEmisor;
 import co.edu.icesi.ami.simulador.metricas.MetricasSimulador;
 import co.edu.icesi.ami.simulador.trafico.GeneradorCarga;
 import com.zeroc.Ice.Communicator;
@@ -30,7 +32,7 @@ import java.util.concurrent.TimeUnit;
  * <pre>
  * java -jar simulador-ami-all.jar --config config/simulacion.yaml --target monolith [--modo nominal|rafaga]
  *      [--endpoint "IRecepcionDatagramas:tcp -h HOST -p 9000"] [--duracion S] [--tasa DPS] [--hilos N] [--lote N]
- *      [--topologia CARPETA] [--forzar-last-gasp N] [--forzar-tamper N]
+ *      [--topologia CARPETA] [--forzar-last-gasp N] [--forzar-tamper N] [--sin-persistencia] [--reenviar]
  * </pre>
  */
 public final class Simulador {
@@ -44,7 +46,7 @@ public final class Simulador {
         if (op.containsKey("ayuda")) {
             System.out.println("Uso: --config config/simulacion.yaml --target monolith|distributed [--modo nominal|rafaga]"
                     + " [--endpoint PROXY] [--duracion S] [--tasa DPS] [--hilos N] [--lote N] [--topologia CARPETA]"
-                    + " [--forzar-last-gasp N] [--forzar-tamper N]");
+                    + " [--forzar-last-gasp N] [--forzar-tamper N] [--sin-persistencia] [--reenviar]");
             return;
         }
         ConfiguracionSimulador cfg = ConfiguracionSimulador.cargar(Path.of(op.getOrDefault("config",
@@ -54,6 +56,13 @@ public final class Simulador {
         String endpoint = op.getOrDefault("endpoint", cfg.objetivos().get(target));
         if (endpoint == null) {
             throw new IllegalArgumentException("Destino desconocido: " + target + ". Opciones: " + cfg.objetivos().keySet());
+        }
+        // Un diario por destino: lo pendiente contra un sistema no debe reenviarse al otro.
+        boolean persistir = cfg.persistirCriticos() && !op.containsKey("sin-persistencia");
+        Path archivoDiario = cfg.directorioEmisor().resolve("criticos-" + target + ".log");
+        if (op.containsKey("reenviar")) {
+            reenviar(cfg, endpoint, archivoDiario);
+            return;
         }
         String modo = op.getOrDefault("modo", "nominal");
         int hilos = Integer.parseInt(op.getOrDefault("hilos", String.valueOf(cfg.hilos())));
@@ -95,17 +104,25 @@ public final class Simulador {
         cfg.propiedadesIce().forEach(init.properties::setProperty);
 
         try (Communicator com = Util.initialize(init);
+                IPersistEmisor diario = persistir
+                        ? new PersistirDatagramasEmisor(archivoDiario, cfg.maxRechazos()) : null;
                 MetricasSimulador metricas = new MetricasSimulador(cfg.directorioMetricas(), sello)) {
             IRecepcionDatagramasPrx destino = IRecepcionDatagramasPrx.checkedCast(com.stringToProxy(endpoint))
                     .ice_invocationTimeout(cfg.timeoutAckMs());
             if (destino == null) {
                 throw new IllegalStateException("El objeto " + endpoint + " no implementa IRecepcionDatagramas");
             }
+            metricas.persistenciaEmisor = persistir;
+            if (diario != null && !diario.pendientes().isEmpty()) {
+                int habia = diario.pendientes().size();
+                metricas.reenviados = GeneradorCarga.reenviarPendientes(destino, diario);
+                log("Emisor: %d criticos pendientes de antes, %d confirmados al reenviar", habia, metricas.reenviados);
+            }
             long inicioMs = System.currentTimeMillis();
             SelectorEventos selector = new SelectorEventos(cfg.probabilidades(), forzar, inicioMs, duracionS * 1000L, azar);
             GeneradorCarga generador = new GeneradorCarga(destino, dispositivos, selector, metricas,
                     new GeneradorCarga.Parametros(hilos, lote, tasa, duracionS * 1000L, cfg.reintentosCriticos(),
-                            cfg.esperaInicialMs(), cfg.esperaMaximaMs(), cfg.semilla()));
+                            cfg.esperaInicialMs(), cfg.esperaMaximaMs(), cfg.semilla()), diario);
 
             ScheduledExecutorService reloj = Executors.newSingleThreadScheduledExecutor(r -> {
                 Thread t = new Thread(r, "reporte");
@@ -133,6 +150,7 @@ public final class Simulador {
             contexto.put("dispositivos", dispositivos.size());
             contexto.put("hilos", hilos);
             contexto.put("lote", lote);
+            metricas.pendientesEmisor = diario == null ? 0 : diario.pendientes().size();
             contexto.put("tasa_objetivo_dps", String.format(Locale.ROOT, "%.1f", tasa));
             metricas.escribirResumen(contexto, segundos);
 
@@ -147,7 +165,33 @@ public final class Simulador {
                     metricas.criticosEnviados.sum());
             log("latencia por llamada (us): p50 %d | p95 %d | p99 %d | max %d", p.get("p50"), p.get("p95"),
                     p.get("p99"), p.get("max"));
+            if (diario != null) {
+                long[] t = metricas.tiemposPersistencia();
+                log("emisor: guardar criticos antes de enviar p50 %d us, max %d us | pendientes sin ACK %d%s", t[0], t[1],
+                        metricas.pendientesEmisor, metricas.pendientesEmisor > 0
+                                ? " (quedan en " + archivoDiario + "; use --reenviar)" : "");
+            }
             log("Resultados en %s (simulador-resumen.csv y simulador-llamadas-%s.csv)", cfg.directorioMetricas(), sello);
+        }
+    }
+
+    /** --reenviar: entrega lo pendiente y termina. Codigo de salida 1 si algo sigue sin confirmar. */
+    private static void reenviar(ConfiguracionSimulador cfg, String endpoint, Path archivo) throws Exception {
+        InitializationData init = new InitializationData();
+        init.properties = Util.createProperties();
+        cfg.propiedadesIce().forEach(init.properties::setProperty);
+        int quedan;
+        try (Communicator com = Util.initialize(init);
+                IPersistEmisor diario = new PersistirDatagramasEmisor(archivo, cfg.maxRechazos())) {
+            int habia = diario.pendientes().size();
+            int confirmados = habia == 0 ? 0 : GeneradorCarga.reenviarPendientes(
+                    IRecepcionDatagramasPrx.uncheckedCast(com.stringToProxy(endpoint))
+                            .ice_invocationTimeout(cfg.timeoutAckMs()), diario);
+            quedan = diario.pendientes().size();
+            log("Emisor: %d pendientes, %d confirmados, %d siguen sin ACK", habia, confirmados, quedan);
+        }
+        if (quedan > 0) {
+            System.exit(1);
         }
     }
 

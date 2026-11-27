@@ -2,9 +2,9 @@
 # Emite datagramas R12 por Ice hacia la implementacion elegida con --target. El trafico no cambia con el destino.
 
 objetivos:
-  # Proxy Ice de IRecepcionDatagramas. Para la PC de la U por ZeroTier: -h 10.147.20.65
+  # Proxy Ice de IRecepcionDatagramas. Monolito: puerto 9000. Distribuida: puerto 10100 (MessageQueue, nodo 2). En la U: -h <IP de ZeroTier>
   monolith: "IRecepcionDatagramas:tcp -h localhost -p 9000"
-  distributed: "IRecepcionDatagramas:tcp -h localhost -p 9000"
+  distributed: "IRecepcionDatagramas:tcp -h localhost -p 10100"
 objetivo_por_defecto: monolith
 
 # Sin ACK en este tiempo, el datagrama cuenta como no confirmado (perdido o reintento si es critico).
@@ -51,6 +51,12 @@ fiabilidad:
   reintentos_criticos: 5
   espera_inicial_ms: 200
   espera_maxima_ms: 5000
+  # PersistirDatagramasEmisor: los criticos se guardan en disco antes de enviarlos y, si quedan sin ACK, se reenvian
+  # al volver a arrancar o con --reenviar. Un diario por destino. La carpeta debe estar en disco, no en tmpfs.
+  persistir_criticos: true
+  directorio_emisor: datos/emisor
+  # Rechazos antes de apartar un datagrama a <diario>.rechazados.
+  max_rechazos: 3
 
 ice:
   Ice.MessageSizeMax: 10240

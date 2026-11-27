@@ -32,7 +32,10 @@ public record ConfiguracionSimulador(
         long semilla,
         Path directorioMetricas,
         int intervaloReporteS,
-        Map<String, String> propiedadesIce) {
+        Map<String, String> propiedadesIce,
+        boolean persistirCriticos,
+        Path directorioEmisor,
+        int maxRechazos) {
 
     /** Eventos del contrato R12, con el nombre textual del contrato. */
     public enum Evento { NORMAL, VOLTAGE_DIP, OVERLOAD, LAST_GASP, TAMPER;
@@ -97,7 +100,10 @@ public record ConfiguracionSimulador(
                 Long.parseLong(texto(raiz, "seed", "20260214")),
                 Path.of(texto(met, "directorio", "resultados")),
                 entero(met, "intervalo_reporte_s", 5),
-                ice);
+                ice,
+                Boolean.parseBoolean(texto(fia, "persistir_criticos", "true")),
+                Path.of(texto(fia, "directorio_emisor", "datos/emisor")),
+                entero(fia, "max_rechazos", 3));
     }
 
     @SuppressWarnings("unchecked")

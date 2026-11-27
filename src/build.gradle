@@ -29,20 +29,24 @@ subprojects {
         options.compilerArgs += ['-Xlint:unchecked', '-Xlint:deprecation']
     }
 
-    def contratoSlice = rootProject.file('contrato/AMI.ice')
+    // Cada modulo compila AMI.ice. Si define ext.slicesAdicionales (nombres dentro de contrato/), tambien esos.
+    def carpetaContrato = rootProject.file('contrato')
     def directorioGenerado = layout.buildDirectory.dir('generated-src/slice')
 
     def compilarSlice = tasks.register('compilarSlice', Exec) {
         group = 'build'
-        description = 'Genera el codigo Java del contrato R12 con slice2java.'
-        inputs.file(contratoSlice)
+        description = 'Genera el codigo Java del contrato con slice2java.'
+        inputs.dir(carpetaContrato)
         outputs.dir(directorioGenerado)
         doFirst {
             def salida = directorioGenerado.get().asFile
             project.delete(salida)
             salida.mkdirs()
+            def archivos = ['AMI.ice'] + (project.ext.has('slicesAdicionales') ? project.ext.slicesAdicionales : [])
+            def comando = ['slice2java', '-I', carpetaContrato.path, '--output-dir', salida.path]
+            archivos.each { comando << new File(carpetaContrato, it).path }
+            commandLine comando
         }
-        commandLine 'slice2java', '--output-dir', directorioGenerado.get().asFile.path, contratoSlice.path
     }
 
     sourceSets.main.java.srcDir(directorioGenerado)
