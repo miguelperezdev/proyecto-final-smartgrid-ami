@@ -10,13 +10,16 @@ if [[ ! -f "$PID_ARCHIVO" ]]; then
   exit 0
 fi
 PID="$(cat "$PID_ARCHIVO")"
-if kill -0 "$PID" 2>/dev/null; then
+# Vivo = existe y no es zombie (un zombie ya termino; solo falta que su padre lo recoja).
+vivo() { kill -0 "$1" 2>/dev/null && [[ "$(ps -o stat= -p "$1" 2>/dev/null)" != Z* ]]; }
+
+if vivo "$PID"; then
   kill -TERM "$PID"
   for _ in $(seq 1 20); do
-    kill -0 "$PID" 2>/dev/null || break
+    vivo "$PID" || break
     sleep 1
   done
-  if kill -0 "$PID" 2>/dev/null; then
+  if vivo "$PID"; then
     echo "No termino en 20 s; enviando SIGKILL a $PID"
     kill -KILL "$PID"
   fi

@@ -20,6 +20,9 @@ for b in psql postgres pg_ctl initdb pg_config; do printf '%-10s %s\n' "$b" "$(c
 ls -d /usr/lib/postgresql/*/bin 2>/dev/null || echo "sin /usr/lib/postgresql/*/bin"
 pg_isready -h localhost -p 5432 2>/dev/null || echo "nada responde en localhost:5432"
 
+seccion "Zona horaria (PostgreSQL necesita America/Bogota)"
+[[ -f /usr/share/zoneinfo/America/Bogota ]] && echo "tzdata presente" || echo "FALTA /usr/share/zoneinfo: pedir tzdata o usar el PostgreSQL del sistema"
+
 seccion "Docker"
 if command -v docker >/dev/null; then docker ps >/dev/null 2>&1 && echo "docker usable sin sudo" || echo "docker instalado pero sin permiso para esta cuenta"; else echo "docker no instalado"; fi
 

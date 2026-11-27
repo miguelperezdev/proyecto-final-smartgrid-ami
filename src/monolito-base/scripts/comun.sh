@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# Variables comunes de los scripts del monolito. Se carga con: source "$(dirname "$0")/comun.sh"
+#   AMI_HOME   carpeta de trabajo en la U (por defecto ~/ami_miguel)
+#   AMI_JAVA   java a usar; si no se define se prefiere el JDK portatil de $AMI_HOME/tools/jdk
+
+AMI_HOME="${AMI_HOME:-$HOME/ami_miguel}"
+
+detectar_java() {
+  if [[ -n "${AMI_JAVA:-}" ]]; then
+    echo "$AMI_JAVA"
+  elif [[ -x "$AMI_HOME/tools/jdk/bin/java" ]]; then
+    echo "$AMI_HOME/tools/jdk/bin/java"
+  else
+    echo java
+  fi
+}
+
+JAVA="$(detectar_java)"
+
+# descargar URL DESTINO: usa curl o wget, lo que tenga la maquina.
+descargar() {
+  if command -v curl >/dev/null 2>&1; then
+    curl -fsSL -o "$2" "$1"
+  elif command -v wget >/dev/null 2>&1; then
+    wget -q -O "$2" "$1"
+  else
+    echo "No hay curl ni wget para descargar $1" >&2
+    return 1
+  fi
+}

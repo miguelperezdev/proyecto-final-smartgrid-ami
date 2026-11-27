@@ -4,8 +4,7 @@
 set -euo pipefail
 
 MODULO="$(cd "$(dirname "$0")/.." && pwd)"
-AMI_HOME="${AMI_HOME:-$HOME/ami_miguel}"
-JAVA="${AMI_JAVA:-java}"
+source "$(dirname "$0")/comun.sh"
 CONFIG="${1:-config/application.yaml}"
 PID_ARCHIVO="$AMI_HOME/run/monolito.pid"
 LOG="$AMI_HOME/logs/monolito-$(date +%Y%m%d-%H%M%S).log"

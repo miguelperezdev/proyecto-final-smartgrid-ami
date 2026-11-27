@@ -5,8 +5,7 @@
 set -euo pipefail
 
 MODULO="$(cd "$(dirname "$0")/.." && pwd)"
-AMI_HOME="${AMI_HOME:-$HOME/ami_miguel}"
-JAVA="${AMI_JAVA:-java}"
+source "$(dirname "$0")/comun.sh"
 LOG="$AMI_HOME/logs/importar-$(date +%Y%m%d-%H%M%S).log"
 mkdir -p "$AMI_HOME/logs" "$AMI_HOME/run"
 

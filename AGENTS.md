@@ -690,7 +690,7 @@ Se corrigen en la fase F8, pero cualquier agente debe conocerlas para no constru
 | # | Pendiente | Cómo se resuelve | Bloquea |
 |---|---|---|---|
 | P1 | Qué PostgreSQL usar en la U | Ejecutar `scripts/diagnostico-u.sh` allá. Si hay binarios en `/usr/lib/postgresql/*/bin`, `scripts/postgres-usuario.sh` levanta un clúster propio sin `sudo` (así se hizo en el portátil, puerto 5433) | F7 |
-| P2 | Si `~/ami_miguel/salida/` y las muestras siguen en la U | `ls -la ~/ami_miguel` | F7 |
+| P2 | Si `~/ami_miguel/salida/` y las muestras siguen en la U | **Resuelto (2026-11-27): `~/ami_miguel` ya no existe en la U.** Se regeneran con `scripts/preparar-muestras.sh` (ver `src/monolito-base/DESPLIEGUE.md`) | — |
 | P3 | Tamaño del pool de hilos de Ice en el monolito | **Resuelto: 1** (`Ice.ThreadPool.Server.Size` en `application.yaml`). Se documenta como amenaza a la validez; se puede subir para un análisis de sensibilidad | — |
 | P4 | Hipótesis `TAMPER_ALARM` → `ALTO RIESGO` | **Resuelto: refutada.** Estrategia por defecto `umbral` (Parte I, "Hallazgos sobre la clasificación") | — |
 | P5 | Cómo envía la terminal de campo sus reportes | Operación `reportarEventoCampo` aparte o datagrama `Tamper` con el `meter_id` afectado | Simulador completo (no bloquea el monolito) |
@@ -732,7 +732,7 @@ Rama `feat/monolito-base`. Todo se probó en el portátil (16 núcleos, 15 GB de
 | F4. Ingesta Ice síncrona | Hecha | Aceptado, Duplicado y Rechazado comprobados con un cliente Ice en Python |
 | F5. Simulador mínimo | Hecho, sin terminales de campo (P5) | 6 pruebas unitarias; corridas nominal, ráfaga y con fallo inducido |
 | F6. Consola por polling | Hecha | `GET /api/zonas`, `/api/estado`, `/api/alarmas`, `/api/balance`, `/api/metricas`; ciclo de alarmas por `POST` |
-| F7. Despliegue en la U | Scripts listos (`desplegar.sh`, `iniciar.sh`, `detener.sh`, `importar.sh`, `postgres-usuario.sh`, `diagnostico-u.sh`); falta ejecutarlos en la U | — |
+| F7. Despliegue en la U | Scripts listos y probados de punta a punta en un contenedor Ubuntu 24.04 sin `sudo` (Java portátil, PostgreSQL 16 desde `.deb`, importación, balance, servidor y simulador). Paquete para llevar en USB con `empaquetar.sh`; guía en `src/monolito-base/DESPLIEGUE.md`. Falta ejecutarlo en la U | Rama `feat/despliegue-experimentos` |
 | F8. Documentación | Hecha: I1 a I9 corregidas | `README.md`, `src/README.md`, READMEs y YAML de los módulos |
 | F9. Distribuida | Pendiente | — |
 
@@ -763,6 +763,10 @@ Los resultados del informe deben salir de la U, con las dos implementaciones en 
 | `new EnumMap<>(mapa)` con un mapa vacío | Lanza `IllegalArgumentException` | `new EnumMap<>(Clase.class)` y luego `putAll` |
 | Un gancho de apagado que no espera | Con `kill` se pierden las últimas filas de las métricas | El gancho espera a que `servir` cierre todo (`CountDownLatch`) |
 | `initdb --auth=trust` | En una máquina compartida cualquier usuario entra por TCP a localhost | `--auth-local=trust --auth-host=scram-sha-256` y socket en carpeta `chmod 700` |
+| `tar -tzf ... \| head -1` con `set -o pipefail` | `tar` recibe SIGPIPE y el script muere (código 141) | Leer la primera línea con `awk 'NR == 1'`, que consume toda la entrada |
+| PostgreSQL desempaquetado de `.deb` | Le pueden faltar `libicu74`, `libxml2` o `libreadline8t64` | `postgres-usuario.sh instalar` detecta con `ldd` lo que falta y lo baja con `apt-get download` |
+| Máquina sin `tzdata` | PostgreSQL rechaza `TimeZone = 'America/Bogota'` y la importación falla | `diagnostico-u.sh` lo revisa; un Ubuntu de escritorio lo trae |
+| Proceso huérfano en un contenedor | Queda zombie y `kill -0` lo ve vivo | `detener.sh` trata un zombie como terminado |
 | Repetir una corrida del simulador con timestamps simulados | Todo llega como `Duplicado` por la clave `(meter_id, timestamp)` | El simulador usa la hora real de envío, creciente por dispositivo |
 
 ### Siguiente paso

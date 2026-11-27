@@ -158,7 +158,7 @@ Lo que **no** tiene el monolito, a propósito: broker, colas, Observer, Fork/Joi
 
 ## Despliegue en la PC de la U
 
-Ver `scripts/` y la Parte II de `AGENTS.md` (sección D7). Resumen:
+Paso a paso desde la sala, sin ZeroTier: [`DESPLIEGUE.md`](DESPLIEGUE.md) (paquete con `scripts/empaquetar.sh`, Java, PostgreSQL y DuckDB en espacio de usuario, y regeneración de las muestras con `scripts/preparar-muestras.sh`). Con ZeroTier, ver `scripts/` y la Parte II de `AGENTS.md` (sección D7). Resumen:
 
 ```bash
 # Portátil
