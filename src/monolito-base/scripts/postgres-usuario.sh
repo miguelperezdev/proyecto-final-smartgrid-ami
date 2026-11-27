@@ -13,7 +13,7 @@
 #   AMI_PG_BIN      carpeta de binarios (por defecto se detecta)
 set -euo pipefail
 
-AMI_HOME="${AMI_HOME:-$HOME/ami_miguel}"
+source "$(dirname "$0")/comun.sh"
 DATOS="${AMI_PG_DATOS:-$AMI_HOME/pgdata}"
 PUERTO="${AMI_PG_PUERTO:-5432}"
 SOCKET="$AMI_HOME/run"

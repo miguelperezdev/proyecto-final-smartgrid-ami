@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Regenera en la U las muestras de trabajo a partir del dataset del curso (Parte I de AGENTS.md)
-# y verifica los conteos esperados. El dataset es de solo lectura: todo se escribe en $AMI_HOME.
+# y verifica los conteos esperados. El dataset es de solo lectura: todo se escribe en $AMI_HOME/salida (las rutas de la Parte I).
 #
 # Uso: scripts/preparar-muestras.sh [dev|mes|anual|todas]     (por defecto: todas)
 # Las consultas leen 47 GB; correrlo en segundo plano:
@@ -15,7 +15,7 @@ source "$(dirname "$0")/comun.sh"
 
 DATOS="${AMI_DATOS:-$HOME/ingesoft_iv_proyecto_final_datos/dataset_anual_completo}"
 MEMORIA="${AMI_DUCKDB_MEMORIA:-8GB}"
-MUESTRAS="$AMI_HOME/muestras"
+MUESTRAS="$AMI_HOME/salida"
 TMP="$AMI_HOME/tmp/duckdb"
 DUCKDB="$AMI_HOME/tools/duckdb"
 QUE="${1:-todas}"

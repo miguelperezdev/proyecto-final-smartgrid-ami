@@ -5,6 +5,13 @@
 
 AMI_HOME="${AMI_HOME:-$HOME/ami_miguel}"
 
+# Ajustes propios de la maquina (puerto de PostgreSQL, binarios...). No se versiona.
+# Ejemplo en DESPLIEGUE.md, paso 3.
+if [[ -f "$AMI_HOME/entorno.sh" ]]; then
+  # shellcheck disable=SC1091
+  source "$AMI_HOME/entorno.sh"
+fi
+
 detectar_java() {
   if [[ -n "${AMI_JAVA:-}" ]]; then
     echo "$AMI_JAVA"

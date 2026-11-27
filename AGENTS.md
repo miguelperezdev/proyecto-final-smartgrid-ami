@@ -689,8 +689,8 @@ Se corrigen en la fase F8, pero cualquier agente debe conocerlas para no constru
 
 | # | Pendiente | Cómo se resuelve | Bloquea |
 |---|---|---|---|
-| P1 | Qué PostgreSQL usar en la U | Ejecutar `scripts/diagnostico-u.sh` allá. Si hay binarios en `/usr/lib/postgresql/*/bin`, `scripts/postgres-usuario.sh` levanta un clúster propio sin `sudo` (así se hizo en el portátil, puerto 5433) | F7 |
-| P2 | Si `~/ami_miguel/salida/` y las muestras siguen en la U | **Resuelto (2026-11-27): `~/ami_miguel` ya no existe en la U.** Se regeneran con `scripts/preparar-muestras.sh` (ver `src/monolito-base/DESPLIEGUE.md`) | — |
+| P1 | Qué PostgreSQL usar en la U | **Resuelto (2026-11-27):** clúster propio con los binarios de `/usr/lib/postgresql/16/bin`, en `~/ami_miguel/pgdata`, **puerto 5440**. El 5432 y el 5433 los ocupan PostgreSQL de otros equipos; no tocarlos. Las variables están en `~/ami_miguel/entorno.sh` | — |
+| P2 | Si `~/ami_miguel/salida/` y las muestras siguen en la U | **Resuelto (2026-11-27): siguen en `~/ami_miguel/salida/`** con todos los conteos de la Parte I verificados. Solo si faltaran, `scripts/preparar-muestras.sh` las regenera en esa misma carpeta | — |
 | P3 | Tamaño del pool de hilos de Ice en el monolito | **Resuelto: 1** (`Ice.ThreadPool.Server.Size` en `application.yaml`). Se documenta como amenaza a la validez; se puede subir para un análisis de sensibilidad | — |
 | P4 | Hipótesis `TAMPER_ALARM` → `ALTO RIESGO` | **Resuelto: refutada.** Estrategia por defecto `umbral` (Parte I, "Hallazgos sobre la clasificación") | — |
 | P5 | Cómo envía la terminal de campo sus reportes | Operación `reportarEventoCampo` aparte o datagrama `Tamper` con el `meter_id` afectado | Simulador completo (no bloquea el monolito) |
@@ -725,16 +725,39 @@ Rama `feat/monolito-base`. Todo se probó en el portátil (16 núcleos, 15 GB de
 
 | Fase | Estado | Evidencia |
 |---|---|---|
-| F0. Preparación | Hecha en el portátil. Falta correr `scripts/diagnostico-u.sh` en la U | `src/settings.gradle`, `src/build.gradle`, `src/contrato/AMI.ice` |
+| F0. Preparación | Hecha. Diagnóstico de la U corrido el 2026-11-27 (ver "Máquina de la U") | `src/settings.gradle`, `src/build.gradle`, `src/contrato/AMI.ice` |
 | F1. Dominio y mapeos | Hecha | 24 pruebas unitarias del monolito |
 | F2. Persistencia e importación | Hecha | Conteos exactos en las tres muestras (tabla de abajo) |
 | F3. Balance y validación | Hecha | Enero 80/80 y año de 16 transformadores 192/192 |
 | F4. Ingesta Ice síncrona | Hecha | Aceptado, Duplicado y Rechazado comprobados con un cliente Ice en Python |
 | F5. Simulador mínimo | Hecho, sin terminales de campo (P5) | 6 pruebas unitarias; corridas nominal, ráfaga y con fallo inducido |
 | F6. Consola por polling | Hecha | `GET /api/zonas`, `/api/estado`, `/api/alarmas`, `/api/balance`, `/api/metricas`; ciclo de alarmas por `POST` |
-| F7. Despliegue en la U | Scripts listos y probados de punta a punta en un contenedor Ubuntu 24.04 sin `sudo` (Java portátil, PostgreSQL 16 desde `.deb`, importación, balance, servidor y simulador). Paquete para llevar en USB con `empaquetar.sh`; guía en `src/monolito-base/DESPLIEGUE.md`. Falta ejecutarlo en la U | Rama `feat/despliegue-experimentos` |
+| F7. Despliegue en la U | Hecho el 2026-11-27 por ZeroTier: importación, balance, validación 192/192, servidor y simulador corriendo en `205m05`. Falta el protocolo experimental con 3 repeticiones | `src/monolito-base/DESPLIEGUE.md`; tabla "Resultados medidos en la U" |
 | F8. Documentación | Hecha: I1 a I9 corregidas | `README.md`, `src/README.md`, READMEs y YAML de los módulos |
 | F9. Distribuida | Pendiente | — |
+
+### Máquina de la U (`205m05`, diagnóstico del 2026-11-27)
+
+| Recurso | Valor | Consecuencia |
+|---|---|---|
+| CPU y memoria | 8 núcleos, 31 GB de RAM | Suficiente para ambas implementaciones |
+| Disco | HGST HTS721010 de 7200 rpm, mecánico (`ROTA=1`), 699 GB libres | Cada `COMMIT` cuesta unos 8,5 ms: limita la ingesta síncrona del monolito |
+| Java | 17 en el sistema; Temurin 21 portátil en `~/ami_miguel/tools/jdk` | Los scripts lo detectan solos (`comun.sh`) |
+| PostgreSQL | Otros equipos en 5432 y 5433; el nuestro en 5440 | `~/ami_miguel/entorno.sh`, cargado por `comun.sh` |
+| Cuenta `swarch` | Compartida por varios equipos (`ami_equipo_tmg`, `pg_equipo_tmg`, ...) | No salir de `~/ami_miguel`; nunca `pkill` |
+| Acceso | ZeroTier, red `Icesi-IAsLab2`, `ssh swarch@10.147.20.65` | Llave SSH del portátil de Danna (`portatil-danna-ami`) en `authorized_keys` |
+
+### Resultados medidos en la U (primera corrida, 2026-11-27)
+
+Corrida piloto, sin repeticiones. La carga de la máquina era de 6,97 al iniciar el balance (otros usuarios), así que esa cifra se repite con la máquina tranquila antes de usarla en el informe.
+
+| Medición | Resultado |
+|---|---|
+| Importación de la muestra anual | 151.372.800 filas en 493 s, 0 rechazadas; 1.051.200 filas por identificador en los 144 |
+| Balance secuencial de la muestra anual | 180,8 s (837.457 filas/s); 42 transformador-mes críticos; memoria usada 126 MB |
+| Validación anual | 192/192; diferencia máxima 0,00182 % en inyectada y 0,00129 % en registrada |
+| Ingesta nominal (144 dispositivos, 144 datagramas/s pedidos, 60 s) | Throughput 79,6/s, success rate 0,9886, missing rate 0,0114 (55 normales sin ACK), p50 66,7 ms, p99 242 ms; 1 de 1 crítico confirmado |
+| Tiempo de procesamiento en el servidor | 8,5 ms de promedio por datagrama, techo de unos 115 datagramas/s con un hilo de Ice: es el `COMMIT` en disco mecánico. No se ajusta `synchronous_commit`, porque falsearía la línea base |
 
 ### Resultados medidos en el portátil (referencia, no son los del informe)
 
@@ -767,12 +790,12 @@ Los resultados del informe deben salir de la U, con las dos implementaciones en 
 | PostgreSQL desempaquetado de `.deb` | Le pueden faltar `libicu74`, `libxml2` o `libreadline8t64` | `postgres-usuario.sh instalar` detecta con `ldd` lo que falta y lo baja con `apt-get download` |
 | Máquina sin `tzdata` | PostgreSQL rechaza `TimeZone = 'America/Bogota'` y la importación falla | `diagnostico-u.sh` lo revisa; un Ubuntu de escritorio lo trae |
 | Proceso huérfano en un contenedor | Queda zombie y `kill -0` lo ve vivo | `detener.sh` trata un zombie como terminado |
+| Asumir que el puerto 5432 o el 5433 está libre en la U | Están ocupados por otros equipos; `pg_ctl` falla con `Address already in use` | Revisar con `ss -ltn`, elegir un puerto libre y guardarlo en `~/ami_miguel/entorno.sh` |
 | Repetir una corrida del simulador con timestamps simulados | Todo llega como `Duplicado` por la clave `(meter_id, timestamp)` | El simulador usa la hora real de envío, creciente por dispositivo |
 
 ### Siguiente paso
 
-1. Correr `scripts/diagnostico-u.sh` en la U y resolver P1, P2 y P6.
-2. `scripts/desplegar.sh`, levantar PostgreSQL, importar enero y la muestra anual, y repetir allá la tabla de resultados.
-3. Definir el protocolo experimental final (escenarios de D8 con 3 repeticiones) y un script `correr-experimento.sh`.
-4. Planificar F9 (distribuida) empezando por P7 (IceStorm o `BusEventosAMI` propio).
+1. Resolver P6 (segunda PC para el simulador).
+2. Definir el protocolo experimental final (escenarios de D8 con 3 repeticiones) y un script `correr-experimento.sh`.
+3. Planificar F9 (distribuida) empezando por P7 (IceStorm o `BusEventosAMI` propio).
 
