@@ -738,7 +738,7 @@ Rama `feat/monolito-base`. Todo se probó en el portátil (16 núcleos, 15 GB de
 | F6. Consola por polling | Hecha | `GET /api/zonas`, `/api/estado`, `/api/alarmas`, `/api/balance`, `/api/metricas`; ciclo de alarmas por `POST` |
 | F7. Despliegue en la U | Hecho el 2026-11-27 por ZeroTier: importación, balance, validación 192/192, servidor y simulador corriendo en `205m05`. Protocolo experimental completo con 3 repeticiones | `src/monolito-base/DESPLIEGUE.md`; `docs/experimentos/monolito-20261127/`; tabla "Resultados medidos en la U" |
 | F8. Documentación | Hecha: I1 a I9 corregidas | `README.md`, `src/README.md`, READMEs y YAML de los módulos |
-| F9. Distribuida | Hecha en el portátil (D14); falta la U | `src/arquitectura-distribuida`, 72 pruebas entre los tres módulos |
+| F9. Distribuida | Hecha y desplegada en la U el 2026-11-27 (D14); falta el protocolo experimental | `src/arquitectura-distribuida`, 72 pruebas entre los tres módulos |
 
 ### Máquina de la U (`205m05`, diagnóstico del 2026-11-27)
 
@@ -815,10 +815,12 @@ Los resultados del informe deben salir de la U, con las dos implementaciones en 
 
 ### Siguiente paso
 
-1. Desplegar la distribuida en la U (`docs/DESPLIEGUE_DISTRIBUIDO_ZEROTIER.md`) y resolver P9 (IceStorm) y P6.
-2. Correr el mismo protocolo que el monolito: `src/simulador-ami/scripts/correr-experimento.sh --target distributed` con sus `AMI_EXP_*` y su endpoint (`:10100`). `src/arquitectura-distribuida/scripts/correr-experimento.sh` es una versión anterior sin fallo inducido, críticos forzados ni control de carga; usar la del simulador para que las dos implementaciones se midan igual.
-3. Comparar con `analizar_experimentos.py <carpeta-monolith> <carpeta-distributed>` y versionar el análisis en `docs/experimentos/`.
-4. Corregir el Deployment según `docs/CAMBIOS_AL_DEPLOYMENT.md`.
+1. ~~Desplegar la distribuida en la U~~. Hecho el 2026-11-27 (D14, "Despliegue en la U"). Falta P6.
+2. **Agregar a `correr-experimento.sh` un escenario de concurrencia** (la misma ráfaga con 8, 32 y 64 hilos del simulador, `--hilos`) y **repetir la corrida completa del monolito** con el simulador nuevo (persistencia de críticos) más ese escenario. La corrida de `docs/experimentos/monolito-20261127/` usó el simulador anterior, así que no es comparable con la distribuida. Ver "Hallazgo de concurrencia" en D14.
+3. Correr el mismo protocolo contra la distribuida: `src/simulador-ami/scripts/correr-experimento.sh --target distributed --endpoint "IRecepcionDatagramas:tcp -h localhost -p 10100"` con `AMI_EXP_INICIAR`, `AMI_EXP_DETENER` y `AMI_EXP_BALANCE`. `src/arquitectura-distribuida/scripts/correr-experimento.sh` es una versión anterior sin fallo inducido, críticos forzados ni control de carga; usar la del simulador para que las dos implementaciones se midan igual.
+4. Comparar con `analizar_experimentos.py <carpeta-monolith> <carpeta-distributed>` y versionar el análisis en `docs/experimentos/`.
+5. Corregir el Deployment según `docs/CAMBIOS_AL_DEPLOYMENT.md`.
+6. Avisar a Miguel: `PersistirDatagramasEmisorTest` falla en Windows (4 pruebas) porque `PersistirDatagramasEmisor.java:112` abre la carpeta con `FileChannel` para hacer fsync; Linux lo permite y Windows no. Basta con ignorar ese error en Windows.
 
 ---
 
@@ -841,6 +843,34 @@ Implementación de los 5 nodos del PDF en `src/arquitectura-distribuida` (paquet
 | 10 | Balance sobre `AlmacenColumnar` (copia derivada, mapeada en memoria) con una tarea Fork/Join por (mes, medidor); se recorren todas las lecturas, sin agregados precalculados | El tiempo estaba en traer 151 millones de filas por JDBC. PostgreSQL sigue siendo la fuente de verdad y la alternativa (`analitica.fuente`). Declarar en el informe que la mayor parte de la mejora es del formato |
 | 11 | Diario preasignado con CRC32C, `prefetch` 2000 y un worker dedicado a críticos | Menor latencia de `fsync` y 5 veces más persistencia (`docs/RENDIMIENTO.md`) |
 | 9 | `GestorAutenticacion` consulta las cuentas en `IConfigStore` (`buscarCuenta`); el nodo 3 las sincroniza del YAML (`almacenamiento.usuarios`) a `ami_cod` con huella PBKDF2 | Es la relación dibujada en el Deployment |
+
+### Despliegue en la U (`205m05`, 2026-11-27)
+
+Variante A de `docs/DESPLIEGUE_DISTRIBUIDO_ZEROTIER.md` (todo en una PC), con `scripts/desplegar.sh` desde el portátil. Queda corriendo: IceStorm y los nodos 2, 3, 4 y 5 (PID en `~/ami_miguel/run`); el monolito está detenido. Para levantarlo de nuevo: `cd ~/ami_miguel/app/arquitectura-distribuida && scripts/iniciar-todo.sh`; para bajarlo, `scripts/detener-todo.sh`.
+
+| Paso | Resultado |
+|---|---|
+| IceStorm | `scripts/icestorm.sh instalar` (sin `sudo`, en `~/ami_miguel/tools/ice`). El nodo 2 publica y el nodo 5 queda suscrito a `estados-red` |
+| PostgreSQL | El mismo clúster del monolito, puerto 5440; las URL de `ami_cod` y `ami_series` están en `~/ami_miguel/entorno.sh` |
+| Certificados SSL | `generar-certificados.sh 10.147.20.65`, en `~/ami_miguel/certificados` |
+| Importación de la muestra anual | 151.372.800 filas en 451 s, 0 rechazadas; 1.051.200 por identificador en los 144; 16.819.200 de macromedidores y 134.553.600 de clientes |
+| Almacén columnar | 78 s, 1,3 GB en `~/ami_miguel/datos/columnar` |
+| Puertos escuchando | 10100, 10101, 10102, 10200, 10300, 10400 y 10443 |
+| Balance anual (corrida 1, fuente columnar, paralelismo 8) | **0,52 s**, 42 transformador-mes críticos. No incluye los 78 s del almacén columnar: decirlo en el informe |
+| Validación | 192/192; diferencia máxima 0,00182 % en inyectada y 0,00129 % en registrada |
+| Ingesta con críticos forzados (ráfaga de 1.000/s, 15 s) | 21 de 21 críticos confirmados, success rate 1,0, sin perdidos |
+
+### Hallazgo de concurrencia (2026-11-27, U)
+
+Ráfaga pedida de 5.000/s durante 15 s contra la distribuida, cambiando solo `--hilos` del simulador:
+
+| Hilos del simulador | Throughput (dps) | p50 (ms) | p95 (ms) |
+|---|---|---|---|
+| 8 (el valor del protocolo) | 142 | 50 | 85 |
+| 32 | 531 | 51 | 95 |
+| 64 | 555 | 112 | 158 |
+
+Cada hilo del simulador espera su ACK antes de enviar el siguiente, así que con 8 hilos nunca hay más de 8 mensajes en vuelo. La cola durable confirma en grupo (un fsync para todos los pendientes), pero con 8 el disco mecánico limita igual que al monolito y las dos implementaciones dan cifras parecidas. Con 32 hilos la distribuida casi cuadruplica el throughput. El monolito, con un solo hilo de Ice, no aprovecha esa concurrencia; **falta medirlo** con 32 y 64 hilos para confirmarlo. Sin este escenario, las gráficas mostrarían dos líneas casi iguales y la conclusión sería engañosa.
 
 ### Resultados medidos en el portátil (referencia, no son los del informe)
 
