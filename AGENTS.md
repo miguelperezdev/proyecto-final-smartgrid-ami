@@ -732,7 +732,7 @@ Rama `feat/monolito-base`. Todo se probó en el portátil (16 núcleos, 15 GB de
 | F4. Ingesta Ice síncrona | Hecha | Aceptado, Duplicado y Rechazado comprobados con un cliente Ice en Python |
 | F5. Simulador mínimo | Hecho, sin terminales de campo (P5) | 6 pruebas unitarias; corridas nominal, ráfaga y con fallo inducido |
 | F6. Consola por polling | Hecha | `GET /api/zonas`, `/api/estado`, `/api/alarmas`, `/api/balance`, `/api/metricas`; ciclo de alarmas por `POST` |
-| F7. Despliegue en la U | Hecho el 2026-11-27 por ZeroTier: importación, balance, validación 192/192, servidor y simulador corriendo en `205m05`. Falta el protocolo experimental con 3 repeticiones | `src/monolito-base/DESPLIEGUE.md`; tabla "Resultados medidos en la U" |
+| F7. Despliegue en la U | Hecho el 2026-11-27 por ZeroTier: importación, balance, validación 192/192, servidor y simulador corriendo en `205m05`. Protocolo experimental completo con 3 repeticiones | `src/monolito-base/DESPLIEGUE.md`; `docs/experimentos/monolito-20261127/`; tabla "Resultados medidos en la U" |
 | F8. Documentación | Hecha: I1 a I9 corregidas | `README.md`, `src/README.md`, READMEs y YAML de los módulos |
 | F9. Distribuida | Pendiente | — |
 
@@ -747,17 +747,33 @@ Rama `feat/monolito-base`. Todo se probó en el portátil (16 núcleos, 15 GB de
 | Cuenta `swarch` | Compartida por varios equipos (`ami_equipo_tmg`, `pg_equipo_tmg`, ...) | No salir de `~/ami_miguel`; nunca `pkill` |
 | Acceso | ZeroTier, red `Icesi-IAsLab2`, `ssh swarch@10.147.20.65` | Llave SSH del portátil de Danna (`portatil-danna-ami`) en `authorized_keys` |
 
-### Resultados medidos en la U (primera corrida, 2026-11-27)
+### Resultados medidos en la U (protocolo completo, 2026-11-27)
 
-Corrida piloto, sin repeticiones. La carga de la máquina era de 6,97 al iniciar el balance (otros usuarios), así que esa cifra se repite con la máquina tranquila antes de usarla en el informe.
+`scripts/correr-experimento.sh --target monolith`, de 12:41 a 13:14, 3 repeticiones por escenario, carga de la máquina cerca de 1 antes de cada corrida y ninguna marcada `carga_alta`. Media ± desviación. Tablas, gráficas y detalle por corrida en `docs/experimentos/monolito-20261127/`.
+
+| Escenario | Throughput real (dps) | p50 / p95 / p99 (ms) | Success rate | Críticos confirmados |
+|---|---|---|---|---|
+| Nominal (144 pedidos) | 104,4 ± 0,6 | 66,7 / 116,7 / 193,0 | 1,0 | 6 de 6 |
+| Ráfaga de 100/s | 97,4 ± 0,4 | 59,1 / 116,6 / 169,2 | 1,0 | 6 de 6 |
+| Ráfaga de 500/s | 106,2 ± 1,8 | 66,7 / 116,7 / 164,0 | 1,0 | 6 de 6 |
+| Ráfaga de 1.000/s | 103,8 ± 3,2 | 66,7 / 116,9 / 183,3 | 1,0 | 6 de 6 |
+| Ráfaga de 5.000/s | 105,7 ± 1,9 | 66,7 / 116,6 / 174,8 | 1,0 | 6 de 6 |
+| Críticos forzados (500/s, 50 + 50) | 105,4 ± 0,7 | 66,7 / 116,6 / 183,3 | 1,0 | 312 de 312 |
+| Fallo inducido (500/s, corte de 10 s) | 86,9 ± 2,1 | 66,7 / 113,7 / 213,8 | 0,58 (missing 0,42) | 59 de 68 |
 
 | Medición | Resultado |
 |---|---|
+| Balance secuencial de la muestra anual | 177,1 ± 2,0 s (854.680 filas/s); CPU 14,6 % de la máquina, pico 26,7 % |
 | Importación de la muestra anual | 151.372.800 filas en 493 s, 0 rechazadas; 1.051.200 filas por identificador en los 144 |
-| Balance secuencial de la muestra anual | 180,8 s (837.457 filas/s); 42 transformador-mes críticos; memoria usada 126 MB |
-| Validación anual | 192/192; diferencia máxima 0,00182 % en inyectada y 0,00129 % en registrada |
-| Ingesta nominal (144 dispositivos, 144 datagramas/s pedidos, 60 s) | Throughput 79,6/s, success rate 0,9886, missing rate 0,0114 (55 normales sin ACK), p50 66,7 ms, p99 242 ms; 1 de 1 crítico confirmado |
-| Tiempo de procesamiento en el servidor | 8,5 ms de promedio por datagrama, techo de unos 115 datagramas/s con un hilo de Ice: es el `COMMIT` en disco mecánico. No se ajusta `synchronous_commit`, porque falsearía la línea base |
+| Validación anual | 192/192; diferencia máxima 0,00182 % en inyectada y 0,00129 % en registrada; 42 transformador-mes críticos |
+| Tiempo de procesamiento en el servidor | 8,5 ms de promedio por datagrama. No se ajusta `synchronous_commit`, porque falsearía la línea base |
+
+Interpretación:
+
+- **Techo de unos 105 dps**, se pidan 100 o 5.000: el ACK espera el `COMMIT` con un solo hilo de Ice.
+- **Latencia cuantizada por el disco.** El disco gira a 7.200 rpm (una vuelta = 8,33 ms) y cada `COMMIT` espera una vuelta. Con los 8 hilos del simulador en cola, p50 = 8 × 8,33 = 66,7 ms y p95 = 14 vueltas = 116,7 ms, con desviación cero entre repeticiones.
+- **Success rate de 1,0 en ráfagas no significa que aguante**: el simulador espera el ACK antes de enviar más, así que la saturación se lee en el throughput y la latencia.
+- **Un corte de 10 s pierde 9 de 68 críticos**: los reintentos del emisor (5, con espera de hasta 5 s) no cubren el corte. Es el contraste directo con la cola durable de la distribuida.
 
 ### Resultados medidos en el portátil (referencia, no son los del informe)
 
@@ -795,7 +811,7 @@ Los resultados del informe deben salir de la U, con las dos implementaciones en 
 
 ### Siguiente paso
 
-1. Resolver P6 (segunda PC para el simulador).
-2. Definir el protocolo experimental final (escenarios de D8 con 3 repeticiones) y un script `correr-experimento.sh`.
-3. Planificar F9 (distribuida) empezando por P7 (IceStorm o `BusEventosAMI` propio).
+1. Desplegar la distribuida en la U y correr el mismo protocolo (`correr-experimento.sh --target distributed` con sus `AMI_EXP_*` y su endpoint).
+2. Comparar con `analizar_experimentos.py <carpeta-monolith> <carpeta-distributed>` y versionar el análisis en `docs/experimentos/`.
+3. Resolver P6 (segunda PC para el simulador) si se quiere quitar al simulador de la misma máquina.
 

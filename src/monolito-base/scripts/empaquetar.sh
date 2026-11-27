@@ -21,7 +21,7 @@ SALIDA="$MODULO/build/despliegue"
 ARBOL="$SALIDA/arbol"
 rm -rf "$SALIDA"
 mkdir -p "$ARBOL/monolito-base/build/libs" "$ARBOL/monolito-base/config" "$ARBOL/monolito-base/scripts" \
-         "$ARBOL/simulador-ami/build/libs" "$ARBOL/simulador-ami/config"
+         "$ARBOL/simulador-ami/build/libs" "$ARBOL/simulador-ami/config" "$ARBOL/simulador-ami/scripts"
 
 cp "$MODULO"/build/libs/monolito-base-*-all.jar "$ARBOL/monolito-base/build/libs/"
 cp "$MODULO"/config/*.yaml "$ARBOL/monolito-base/config/"
@@ -29,10 +29,11 @@ cp "$MODULO"/scripts/*.sh "$ARBOL/monolito-base/scripts/"
 cp "$MODULO"/DESPLIEGUE.md "$ARBOL/monolito-base/"
 cp "$SRC"/simulador-ami/build/libs/simulador-ami-*-all.jar "$ARBOL/simulador-ami/build/libs/"
 cp "$SRC"/simulador-ami/config/*.yaml "$ARBOL/simulador-ami/config/"
+cp "$SRC"/simulador-ami/scripts/* "$ARBOL/simulador-ami/scripts/"
 
 # Fin de linea Unix y permisos de ejecucion aunque se empaquete desde Windows.
-sed -i 's/\r$//' "$ARBOL"/monolito-base/scripts/*.sh
-chmod +x "$ARBOL"/monolito-base/scripts/*.sh
+sed -i 's/\r$//' "$ARBOL"/monolito-base/scripts/*.sh "$ARBOL"/simulador-ami/scripts/*
+chmod +x "$ARBOL"/monolito-base/scripts/*.sh "$ARBOL"/simulador-ami/scripts/*.sh
 
 tar -czf "$SALIDA/ami-monolito.tar.gz" -C "$ARBOL" monolito-base simulador-ami
 rm -rf "$ARBOL"

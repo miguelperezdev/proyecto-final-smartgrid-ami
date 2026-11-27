@@ -1,0 +1,206 @@
+#!/usr/bin/env bash
+# Protocolo experimental de D8 (AGENTS.md): corre los escenarios contra una implementacion, N repeticiones,
+# cada corrida en su propia carpeta, y anota la carga de la maquina antes y despues.
+# Es el mismo para ambas implementaciones: solo cambian el endpoint y los comandos de control.
+#
+# Uso (en la U):
+#   scripts/correr-experimento.sh --target monolith
+#   scripts/correr-experimento.sh --target monolith --escenarios rafaga,balance --repeticiones 3
+#   scripts/correr-experimento.sh --target monolith --rapido          # prueba corta: 10 s y 1 repeticion
+#   AMI_EXP_INICIAR=... AMI_EXP_DETENER=... AMI_EXP_BALANCE=... \
+#     scripts/correr-experimento.sh --target distributed --endpoint "IRecepcionDatagramas:tcp -h localhost -p 10100"
+#
+# Escenarios: nominal, rafaga (100, 500, 1000 y 5000 datagramas/s), criticos, fallo, balance.
+# Salida: $AMI_HOME/experimentos/<fecha>-<target>/ con corridas.csv y una carpeta por corrida.
+# Despues, en el portatil: python analizar_experimentos.py <carpeta> [<carpeta> ...]
+#
+# Variables:
+#   AMI_HOME            carpeta de trabajo (por defecto ~/ami_miguel)
+#   AMI_JAVA            java para el simulador (por defecto el JDK portatil o el del sistema)
+#   AMI_TOPOLOGIA       carpeta de la muestra (por defecto $AMI_HOME/salida/anual_16_transformadores)
+#   AMI_EXP_CARGA_MAX   carga de 1 minuto maxima para empezar una corrida (por defecto 1.5)
+#   AMI_EXP_INICIAR, AMI_EXP_DETENER, AMI_EXP_BALANCE
+#                       comandos de control del destino. Para el monolito tienen valores por defecto.
+set -euo pipefail
+
+SIM="$(cd "$(dirname "$0")/.." && pwd)"
+AMI_HOME="${AMI_HOME:-$HOME/ami_miguel}"
+[[ -f "$AMI_HOME/entorno.sh" ]] && source "$AMI_HOME/entorno.sh"
+
+# ---------------------------------------------------------------- opciones
+TARGET=""; ENDPOINT=""; ESCENARIOS="nominal,rafaga,criticos,fallo,balance"; REPETICIONES=3; RAPIDO=0
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --target)       TARGET="$2"; shift 2 ;;
+    --endpoint)     ENDPOINT="$2"; shift 2 ;;
+    --escenarios)   ESCENARIOS="$2"; shift 2 ;;
+    --repeticiones) REPETICIONES="$2"; shift 2 ;;
+    --rapido)       RAPIDO=1; shift ;;
+    *) echo "Opcion desconocida: $1" >&2; exit 2 ;;
+  esac
+done
+[[ "$TARGET" == monolith || "$TARGET" == distributed ]] || { echo "Falta --target monolith|distributed" >&2; exit 2; }
+
+DURACION=60; RAFAGAS="100 500 1000 5000"; CORTE_INICIO_S=20; CORTE_DURACION_S=10
+if [[ $RAPIDO -eq 1 ]]; then
+  DURACION=10; RAFAGAS="100 1000"; REPETICIONES=1; CORTE_INICIO_S=3; CORTE_DURACION_S=3
+fi
+CARGA_MAX="${AMI_EXP_CARGA_MAX:-1.5}"
+TOPOLOGIA="${AMI_TOPOLOGIA:-$AMI_HOME/salida/anual_16_transformadores}"
+if [[ -n "${AMI_JAVA:-}" ]]; then JAVA="$AMI_JAVA"
+elif [[ -x "$AMI_HOME/tools/jdk/bin/java" ]]; then JAVA="$AMI_HOME/tools/jdk/bin/java"
+else JAVA=java; fi
+JAR="$(ls "$SIM"/build/libs/simulador-ami-*-all.jar | head -1)"
+
+# Comandos de control. Para el monolito se usan sus scripts; la distribuida debe pasarlos por variables.
+MONO="$(dirname "$SIM")/monolito-base"
+if [[ "$TARGET" == monolith ]]; then
+  INICIAR="${AMI_EXP_INICIAR:-$MONO/scripts/iniciar.sh}"
+  DETENER="${AMI_EXP_DETENER:-$MONO/scripts/detener.sh}"
+  BALANCE="${AMI_EXP_BALANCE:-$MONO/scripts/ejecutar.sh balance --anio 2025}"
+else
+  INICIAR="${AMI_EXP_INICIAR:-}"; DETENER="${AMI_EXP_DETENER:-}"; BALANCE="${AMI_EXP_BALANCE:-}"
+fi
+
+SALIDA="$AMI_HOME/experimentos/$(date +%Y%m%d-%H%M%S)-$TARGET"
+mkdir -p "$SALIDA"
+CORRIDAS="$SALIDA/corridas.csv"
+echo "corrida,target,escenario,parametro,repeticion,inicio,fin,duracion_s,carga_antes,carga_despues,estado,nota" > "$CORRIDAS"
+
+marca() { echo "[$(date '+%H:%M:%S')] $*" | tee -a "$SALIDA/experimento.log"; }
+carga() { cut -d' ' -f1 /proc/loadavg; }
+
+# Espera hasta 10 min a que la carga baje de CARGA_MAX. Devuelve 1 si no bajo (la corrida se marca).
+esperar_calma() {
+  local i
+  for i in $(seq 1 60); do
+    awk -v c="$(carga)" -v m="$CARGA_MAX" 'BEGIN { exit !(c < m) }' && return 0
+    [[ $i -eq 1 ]] && marca "  carga $(carga) >= $CARGA_MAX: esperando a que la maquina se calme..."
+    sleep 10
+  done
+  return 1
+}
+
+destino_vivo() {
+  local host puerto
+  host="$(sed -E 's/.*-h ([^ ]+).*/\1/' <<< "$ENDPOINT_EFECTIVO")"
+  puerto="$(sed -E 's/.*-p ([0-9]+).*/\1/' <<< "$ENDPOINT_EFECTIVO")"
+  [[ "$host" == "0.0.0.0" ]] && host=localhost
+  timeout 2 bash -c "echo > /dev/tcp/$host/$puerto" 2>/dev/null
+}
+
+asegurar_destino() {
+  destino_vivo && return 0
+  [[ -n "$INICIAR" ]] || { marca "El destino no responde y no hay AMI_EXP_INICIAR"; exit 1; }
+  marca "El destino no responde: iniciando con $INICIAR"
+  bash -c "$INICIAR" >> "$SALIDA/control.log" 2>&1
+  sleep 2
+  destino_vivo || { marca "El destino sigue sin responder; ver $SALIDA/control.log"; exit 1; }
+}
+
+# corrida ESCENARIO PARAMETRO REPETICION -- argumentos del simulador
+# Corre el simulador dentro de la carpeta de la corrida (los CSV quedan en <corrida>/resultados).
+corrida() {
+  local esc="$1" par="$2" rep="$3"; shift 4
+  local id="${esc}-${par}-r${rep}" dir="$SALIDA/${esc}-${par}-r${rep}" estado=ok nota="" antes despues t0 t1
+  mkdir -p "$dir"
+  esperar_calma || nota="carga_alta"
+  asegurar_destino
+  antes="$(carga)"; t0="$(date +%s)"
+  marca "Corrida $id (carga $antes)"
+  vmstat -n 1 > "$dir/vmstat.log" 2>/dev/null & local vm=$!
+  if ! (cd "$dir" && "$JAVA" -jar "$JAR" --config "$SIM/config/simulacion.yaml" --target "$TARGET" \
+          --endpoint "$ENDPOINT_EFECTIVO" --topologia "$TOPOLOGIA" "$@" > simulador.log 2>&1); then
+    estado=error
+  fi
+  kill "$vm" 2>/dev/null || true
+  t1="$(date +%s)"; despues="$(carga)"
+  marca "  $(grep -E 'throughput' "$dir/simulador.log" | sed 's/^\[[0-9:]*\] //' || echo 'sin resumen: ver simulador.log')"
+  echo "$id,$TARGET,$esc,$par,$rep,$t0,$t1,$((t1 - t0)),$antes,$despues,$estado,$nota" >> "$CORRIDAS"
+  sleep 5
+}
+
+# ---------------------------------------------------------------- escenarios
+ENDPOINT_EFECTIVO="${ENDPOINT:-$(awk -v t="$TARGET" '$1 == t":" {sub(/^[^"]*"/, ""); sub(/".*$/, ""); print}' "$SIM/config/simulacion.yaml")}"
+
+nominal() {
+  for r in $(seq 1 "$REPETICIONES"); do
+    corrida nominal 144dps "$r" -- --modo nominal --duracion "$DURACION"
+  done
+}
+
+rafaga() {
+  for tasa in $RAFAGAS; do
+    for r in $(seq 1 "$REPETICIONES"); do
+      corrida rafaga "${tasa}dps" "$r" -- --modo rafaga --tasa "$tasa" --duracion "$DURACION"
+    done
+  done
+}
+
+criticos() {
+  for r in $(seq 1 "$REPETICIONES"); do
+    corrida criticos 500dps "$r" -- --modo rafaga --tasa 500 --duracion "$DURACION" \
+      --forzar-last-gasp 50 --forzar-tamper 50
+  done
+}
+
+# Detiene el destino a los CORTE_INICIO_S segundos de una rafaga y lo levanta CORTE_DURACION_S despues.
+fallo() {
+  [[ -n "$INICIAR" && -n "$DETENER" ]] || { marca "fallo: faltan AMI_EXP_INICIAR/AMI_EXP_DETENER; se omite"; return; }
+  for r in $(seq 1 "$REPETICIONES"); do
+    (
+      sleep $((CORTE_INICIO_S + 3))
+      echo "$(date +%s%3N) detener" >> "$SALIDA/fallo-r$r.eventos"
+      bash -c "$DETENER" >> "$SALIDA/control.log" 2>&1
+      sleep "$CORTE_DURACION_S"
+      echo "$(date +%s%3N) iniciar" >> "$SALIDA/fallo-r$r.eventos"
+      bash -c "$INICIAR" >> "$SALIDA/control.log" 2>&1
+      echo "$(date +%s%3N) listo" >> "$SALIDA/fallo-r$r.eventos"
+    ) &
+    local corte=$!
+    corrida fallo "500dps-corte${CORTE_DURACION_S}s" "$r" -- --modo rafaga --tasa 500 --duracion "$DURACION" \
+      --forzar-last-gasp 20
+    wait "$corte" || true
+    mv "$SALIDA/fallo-r$r.eventos" "$SALIDA/fallo-500dps-corte${CORTE_DURACION_S}s-r$r/eventos.txt" 2>/dev/null || true
+  done
+}
+
+# Analisis anual: el tiempo lo mide este script (igual para ambas implementaciones); vmstat da CPU y memoria.
+balance() {
+  [[ -n "$BALANCE" ]] || { marca "balance: falta AMI_EXP_BALANCE; se omite"; return; }
+  for r in $(seq 1 "$REPETICIONES"); do
+    local dir="$SALIDA/balance-anual-r$r" estado=ok nota="" antes despues t0 t1 ms0 ms1
+    mkdir -p "$dir"
+    esperar_calma || nota="carga_alta"
+    antes="$(carga)"; t0="$(date +%s)"; ms0="$(date +%s%3N)"
+    marca "Corrida balance-anual-r$r (carga $antes)"
+    vmstat -n 1 > "$dir/vmstat.log" 2>/dev/null & local vm=$!
+    bash -c "$BALANCE" > "$dir/balance.log" 2>&1 || estado=error
+    ms1="$(date +%s%3N)"
+    kill "$vm" 2>/dev/null || true
+    t1="$(date +%s)"; despues="$(carga)"
+    echo "$((ms1 - ms0))" > "$dir/duracion_ms.txt"
+    marca "  balance en $(( (ms1 - ms0) / 1000 )) s ($estado)"
+    echo "balance-anual-r$r,$TARGET,balance,anual,$r,$t0,$t1,$((t1 - t0)),$antes,$despues,$estado,$nota" >> "$CORRIDAS"
+    sleep 5
+  done
+}
+
+# ---------------------------------------------------------------- ejecucion
+{
+  echo "target=$TARGET"; echo "endpoint=$ENDPOINT_EFECTIVO"; echo "escenarios=$ESCENARIOS"
+  echo "repeticiones=$REPETICIONES"; echo "duracion_s=$DURACION"; echo "rafagas=$RAFAGAS"
+  echo "topologia=$TOPOLOGIA"; echo "carga_max=$CARGA_MAX"; echo "host=$(hostname)"; echo "nucleos=$(nproc)"
+  echo "memoria=$(free -g | awk '/Mem:/ {print $2 " GB"}')"; echo "inicio=$(date -Iseconds)"
+} > "$SALIDA/condiciones.txt"
+
+marca "Experimento $TARGET -> $SALIDA"
+IFS=',' read -r -a LISTA <<< "$ESCENARIOS"
+for e in "${LISTA[@]}"; do
+  case "$e" in
+    nominal|rafaga|criticos|fallo|balance) "$e" ;;
+    *) marca "Escenario desconocido: $e" ;;
+  esac
+done
+echo "fin=$(date -Iseconds)" >> "$SALIDA/condiciones.txt"
+marca "Terminado. Copiar al portatil: scp -r swarch@10.147.20.65:$SALIDA ."
