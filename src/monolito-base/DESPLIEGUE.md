@@ -55,6 +55,10 @@ cat > ~/ami_miguel/entorno.sh <<'EOF'
 export AMI_PG_BIN=/usr/lib/postgresql/16/bin
 export AMI_PG_PUERTO=5440
 export AMI_DB_URL=jdbc:postgresql://localhost:5440/ami_monolito
+# Arquitectura distribuida: mismas bases del cluster propio
+export AMI_ALMACENAMIENTO_CONFIG_URL=jdbc:postgresql://localhost:5440/ami_cod
+export AMI_ALMACENAMIENTO_SERIES_URL=jdbc:postgresql://localhost:5440/ami_series
+export AMI_ANALITICA_SERIES_URL=jdbc:postgresql://localhost:5440/ami_series
 EOF
 ```
 

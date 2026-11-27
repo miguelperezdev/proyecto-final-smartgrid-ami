@@ -4,7 +4,18 @@
 set -euo pipefail
 MODULO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 AMI_HOME="${AMI_HOME:-$HOME/ami_miguel}"
-JAVA="${AMI_JAVA:-java}"
+# Ajustes de la maquina (puertos de PostgreSQL, URL de las bases): los mismos que usa el monolito.
+if [[ -f "$AMI_HOME/entorno.sh" ]]; then source "$AMI_HOME/entorno.sh"; fi
+# Java 21: AMI_JAVA, luego el JDK portatil de preparar-java.sh (en la U el del sistema es 17), luego el del PATH.
+if [[ -n "${AMI_JAVA:-}" ]]; then JAVA="$AMI_JAVA"
+elif [[ -x "$AMI_HOME/tools/jdk/bin/java" ]]; then JAVA="$AMI_HOME/tools/jdk/bin/java"
+else JAVA=java; fi
+# IceBox e IceStorm desempaquetados sin sudo por "scripts/icestorm.sh instalar".
+ICE_PORTATIL="$AMI_HOME/tools/ice"
+if [[ -x "$ICE_PORTATIL/usr/bin/icebox" ]]; then
+  export PATH="$ICE_PORTATIL/usr/bin:$PATH"
+  export LD_LIBRARY_PATH="$ICE_PORTATIL/usr/lib/x86_64-linux-gnu${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+fi
 CONFIG="${AMI_CONFIG:-$MODULO/config/arquitectura.yaml}"
 mkdir -p "$AMI_HOME/run" "$AMI_HOME/logs" "$AMI_HOME/resultados"
 

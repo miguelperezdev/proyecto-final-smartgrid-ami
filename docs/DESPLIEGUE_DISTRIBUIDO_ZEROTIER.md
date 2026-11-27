@@ -24,16 +24,18 @@ En PORTATIL: Java 21, Gradle 8.12, `ssh` y `scp`, y ZeroTier unido a la red de l
 ssh swarch@<IP_ZT_U1> 'bash -s' < src/monolito-base/scripts/diagnostico-u.sh
 ```
 
+Los scripts cargan `~/ami_miguel/entorno.sh` (el mismo del monolito) y usan el Java 21 de `~/ami_miguel/tools/jdk` si existe; en la `205m05` el Java del sistema es 17. Para el clúster propio en el puerto 5440, `entorno.sh` agrega `AMI_ALMACENAMIENTO_CONFIG_URL`, `AMI_ALMACENAMIENTO_SERIES_URL` y `AMI_ANALITICA_SERIES_URL` (ver `src/monolito-base/DESPLIEGUE.md`, paso 3).
+
 Revisar: Java 21, binarios de PostgreSQL, **`icebox`** (IceStorm), espacio libre (la muestra anual ocupa 11 GB en PostgreSQL; la importación y el balance usan además espacio temporal), puertos libres y la interfaz ZeroTier.
 
 ### IceStorm en la U (la decisión que hay que tomar con el diagnóstico)
 
-El diagrama pone IceStorm bajo IceBox en el nodo 2. IceStorm es C++ (no viene en Maven) y no se puede instalar sin `sudo`. Opciones, en orden de preferencia:
+El diagrama pone IceStorm bajo IceBox en el nodo 2. IceStorm es C++ (no viene en Maven). En la `205m05` (diagnóstico del 2026-11-27) están las librerías de Ice 3.7.10 pero no el programa `icebox` ni el servicio IceStorm; `scripts/icestorm.sh instalar` los baja con `apt-get download` y los desempaqueta en `~/ami_miguel/tools/ice`, sin `sudo` (probado: TopicManager en 10101 y Publish en 10102, crear y borrar un tópico desde el portátil por ZeroTier). Opciones, en orden de preferencia:
 
 | # | Opción | Cuándo |
 |---|---|---|
-| 1 | `icebox` ya instalado en la PC | El diagnóstico lo muestra. `scripts/icestorm.sh iniciar` lo levanta |
-| 2 | Pedir al administrador de la U que instale `zeroc-icebox` y `zeroc-icestorm` (Ice 3.7) | Si hay tiempo |
+| 1 | `icebox` en la PC, del sistema o de `scripts/icestorm.sh instalar` | La máquina tiene las librerías de Ice 3.7 (`libIce.so.37`). En la `205m05`: `scripts/icestorm.sh instalar` una vez y luego `scripts/icestorm.sh iniciar` |
+| 2 | Pedir al administrador de la U que instale `zeroc-icebox` y `libzeroc-icestorm3.7t64` | Si la PC no tiene las librerías de Ice 3.7 |
 | 3 | Correr IceStorm en el PORTATIL (que ya lo tiene) y apuntar los nodos 2 y 5 a su IP ZeroTier | Plan B seguro. Solo afecta al canal de avisos hacia el dashboard; el ACK de la ingesta no pasa por IceStorm |
 | 4 | Sin IceStorm | El sistema funciona degradado: el nodo 5 resincroniza el estado con la base cada `refresco_estado_s` (30 s por defecto; bajar a 2 en la configuración) y reenvía los cambios a los dashboards. Se pierde el Observer en tiempo real, que hay que decir en la sustentación |
 
