@@ -1,0 +1,280 @@
+# Despliegue de la arquitectura distribuida en las PC de la U (ZeroTier) y ejecución de las pruebas
+
+Guía para repetir el montaje, las pruebas y los experimentos desde cero. Cubre las dos implementaciones, porque la comparación exige las mismas condiciones. Todo se ejecuta sin `sudo`, con puertos mayores que 1024 y sin escribir en `dataset_anual_completo/` (reglas duras de `AGENTS.md`).
+
+Convenciones: `PORTATIL` es tu equipo (compila y lanza clientes), `U1`, `U2`, ... son las PC de la universidad. Todas están en la red ZeroTier; `<IP_ZT_x>` es la IP ZeroTier de cada una (`ip -4 addr | grep -A2 zt`). La PC conocida es `swarch@10.147.20.65`.
+
+## 1. Qué corre en qué PC
+
+El diagrama tiene 5 nodos más los clientes. Se puede montar de dos maneras; los scripts son los mismos.
+
+| Variante | Cuándo usarla | Reparto |
+|---|---|---|
+| A. Todo en una PC | Si la U solo da una PC (pendiente P6 de `AGENTS.md`) | U1: PostgreSQL, IceStorm, nodos 3, 2, 4 y 5. PORTATIL: simulador y clientes (o simulador en U1 con la limitación documentada) |
+| B. Una PC por rol | Si hay más PC en la misma red local | U1: N3 + PostgreSQL. U2: N2 + IceStorm. U3: N4 y N5. PORTATIL o U4: N1 (simulador) y clientes |
+
+Para comparar con el monolito, el monolito va en la misma PC (o en una PC equivalente) y se reutiliza el mismo simulador. Mientras se mide una implementación, la otra debe estar detenida.
+
+## 2. Requisitos y diagnóstico de cada PC de la U (solo lectura)
+
+En PORTATIL: Java 21, Gradle 8.12, `ssh` y `scp`, y ZeroTier unido a la red de la U. En cada U solo hace falta **Java 21** (si falta, un JDK portátil en `~/ami_miguel/tools/jdk`) y, donde corra el nodo 3, **PostgreSQL** (clúster de usuario con `postgres-usuario.sh`).
+
+```bash
+# desde PORTATIL, para cada PC
+ssh swarch@<IP_ZT_U1> 'bash -s' < src/monolito-base/scripts/diagnostico-u.sh
+```
+
+Revisar: Java 21, binarios de PostgreSQL, **`icebox`** (IceStorm), espacio libre (la muestra anual ocupa 11 GB en PostgreSQL; la importación y el balance usan además espacio temporal), puertos libres y la interfaz ZeroTier.
+
+### IceStorm en la U (la decisión que hay que tomar con el diagnóstico)
+
+El diagrama pone IceStorm bajo IceBox en el nodo 2. IceStorm es C++ (no viene en Maven) y no se puede instalar sin `sudo`. Opciones, en orden de preferencia:
+
+| # | Opción | Cuándo |
+|---|---|---|
+| 1 | `icebox` ya instalado en la PC | El diagnóstico lo muestra. `scripts/icestorm.sh iniciar` lo levanta |
+| 2 | Pedir al administrador de la U que instale `zeroc-icebox` y `zeroc-icestorm` (Ice 3.7) | Si hay tiempo |
+| 3 | Correr IceStorm en el PORTATIL (que ya lo tiene) y apuntar los nodos 2 y 5 a su IP ZeroTier | Plan B seguro. Solo afecta al canal de avisos hacia el dashboard; el ACK de la ingesta no pasa por IceStorm |
+| 4 | Sin IceStorm | El sistema funciona degradado: el nodo 5 resincroniza el estado con la base cada `refresco_estado_s` (30 s por defecto; bajar a 2 en la configuración) y reenvía los cambios a los dashboards. Se pierde el Observer en tiempo real, que hay que decir en la sustentación |
+
+Para la opción 3, en PORTATIL (y con la IP ZeroTier del portátil en el archivo de configuración de IceStorm, ver abajo):
+
+```bash
+cd src/arquitectura-distribuida
+scripts/icestorm.sh iniciar                    # usa ~/ami_miguel/icestorm/*.cfg (endpoints 0.0.0.0)
+```
+
+Y en los nodos 2 y 5 de la U se exportan:
+
+```bash
+export AMI_INGESTA_ICESTORM_GESTOR_TOPICOS="AMI/TopicManager:tcp -h <IP_ZT_PORTATIL> -p 10101"
+export AMI_APLICACION_ICESTORM_GESTOR_TOPICOS="AMI/TopicManager:tcp -h <IP_ZT_PORTATIL> -p 10101"
+```
+
+IceStorm publica en `IceStorm.Publish.Endpoints` (`0.0.0.0`, que Ice expande a las interfaces locales, ZeroTier incluida), así que normalmente no hace falta nada más. Si el nodo 2 no logra publicar, fijar en `~/ami_miguel/icestorm/icestorm.cfg` `IceStorm.Publish.PublishedEndpoints=tcp -h <IP_ZT_PORTATIL> -p 10102` y `IceStorm.TopicManager.PublishedEndpoints=tcp -h <IP_ZT_PORTATIL> -p 10101`. Ese archivo se copia del repositorio solo la primera vez (`cp -n`): si se cambia `config/icestorm/*.cfg`, borrar la copia.
+
+## 3. Compilar y copiar (desde PORTATIL)
+
+El jar se compila en PORTATIL (en la U no se instala nada) y se copia a cada PC.
+
+```bash
+cd src/arquitectura-distribuida
+scripts/desplegar.sh swarch@<IP_ZT_U1>          # compila, corre las pruebas y copia a ~/ami_miguel/app
+scripts/desplegar.sh swarch@<IP_ZT_U2>          # una vez por PC de la variante B
+# monolito (solo para la comparación)
+cd ../monolito-base && scripts/desplegar.sh
+```
+
+`desplegar.sh` copia jar, YAML, scripts y el simulador. Si Gradle no puede bajar dependencias, ejecutarlo con red.
+
+## 4. Certificados SSL del gateway (una vez, en la PC del nodo 5)
+
+IceSSL exige que el certificado del servidor se encadene a una CA de confianza. El script crea una CA propia y el certificado del gateway con las IP que se indiquen:
+
+```bash
+ssh swarch@<IP_ZT_U3>
+export AMI_HOME=$HOME/ami_miguel
+~/ami_miguel/app/arquitectura-distribuida/scripts/generar-certificados.sh <IP_ZT_U3>
+# quedan en ~/ami_miguel/certificados/{servidor,confianza,ca}.p12, que es donde los nodos los buscan
+```
+
+`servidor.p12` se queda en el nodo 5. `confianza.p12` va al nodo 5 y a **cada cliente** (dashboard, terminal, tercero). En el cliente se copia a una carpeta `certificados/` y el cliente se ejecuta desde la carpeta que la contiene:
+
+```bash
+# en PORTATIL
+mkdir -p ~/ami_miguel/certificados
+scp swarch@<IP_ZT_U3>:ami_miguel/certificados/confianza.p12 ~/ami_miguel/certificados/
+```
+
+Guardar `ca.p12` aparte (no se sube a Git). La clave por defecto es `ami-clave-ssl`; se cambia con `AMI_SSL_CLAVE` al generar y con la misma variable al ejecutar nodos y clientes.
+
+## 5. PostgreSQL y datos (en la PC del nodo 3)
+
+```bash
+cd ~/ami_miguel/app/arquitectura-distribuida
+export AMI_HOME=$HOME/ami_miguel
+scripts/postgres-usuario.sh iniciar             # clúster de usuario, usuario ami, bases ami_cod y ami_series
+scripts/importar.sh --origen ~/ami_miguel/salida/anual_16_transformadores --reemplazar
+tail -f ~/ami_miguel/logs/importar-*.log
+```
+
+Si el clúster usa otro puerto (por ejemplo 5433 si el 5432 está ocupado), exportar `AMI_ALMACENAMIENTO_CONFIG_URL`, `AMI_ALMACENAMIENTO_SERIES_URL` y `AMI_ANALITICA_SERIES_URL` con `jdbc:postgresql://localhost:5433/...` antes de importar y de arrancar los nodos 3 y 4.
+
+Verificar los conteos de la sección de muestras de `AGENTS.md` (el importador los imprime): 151.372.800 filas, 1.051.200 por identificador, 16.819.200 de macromedidores, 134.553.600 de clientes. La importación del portátil tardó 311 s; el DuckDB usa `directorio_temporal` (`tmp/duckdb` dentro de `~/ami_miguel`), nunca el dataset de la universidad. Si la muestra no está en la U: `scp -r data/raw/muestra_ami/anual_16_transformadores swarch@<IP>:~/ami_miguel/salida/`.
+
+### Almacén columnar (en la PC del nodo 4, después de cada importación)
+
+Con el nodo 3 y PostgreSQL arriba:
+
+```bash
+export AMI_HOME=$HOME/ami_miguel && cd $AMI_HOME     # en disco: comprobar con df -T .
+java -jar app/arquitectura-distribuida/build/libs/arquitectura-distribuida-*-all.jar columnar \
+  --config app/arquitectura-distribuida/config/arquitectura.yaml --anio 2025
+```
+
+Tarda 17 a 18 s en el portátil y deja 1,3 GB en `~/ami_miguel/datos/columnar`. Si falta o está desactualizado, el balance funciona leyendo de PostgreSQL (unas 200 veces más lento) y lo avisa en el log: **revisar que el log diga `fuente columnar`**.
+
+## 6. Arrancar la distribuida
+
+Variante A (todo en U1):
+
+```bash
+cd ~/ami_miguel/app/arquitectura-distribuida
+export AMI_HOME=$HOME/ami_miguel
+scripts/iniciar-todo.sh        # IceStorm, nodo 3, nodo 2, nodo 4 y nodo 5 (cada uno espera a estar listo)
+```
+
+Variante B: en cada PC, con el host del nodo del que depende (los valores por defecto asumen `localhost`):
+
+```bash
+# U2 (N2): necesita N3 e IceStorm
+export AMI_INGESTA_CONFIG_STORE="IConfigStore:tcp -h <IP_ZT_U1> -p 10200"
+export AMI_INGESTA_TIME_SERIES_STORE="ITimeSeriesStore:tcp -h <IP_ZT_U1> -p 10200"
+scripts/icestorm.sh iniciar && scripts/nodo.sh ingesta iniciar
+
+# U3 (N4 y N5): necesitan N3, N2 y N4
+export AMI_ANALITICA_CONFIG_STORE="IConfigStore:tcp -h <IP_ZT_U1> -p 10200"
+export AMI_ANALITICA_TIME_SERIES_STORE="ITimeSeriesStore:tcp -h <IP_ZT_U1> -p 10200"
+export AMI_ANALITICA_SERIES_URL="jdbc:postgresql://<IP_ZT_U1>:5432/ami_series"   # solo si PostgreSQL acepta TCP de U3
+export AMI_APLICACION_CONFIG_STORE=$AMI_ANALITICA_CONFIG_STORE
+export AMI_APLICACION_TIME_SERIES_STORE=$AMI_ANALITICA_TIME_SERIES_STORE
+export AMI_APLICACION_INGESTA="IRecepcionDatagramas:tcp -h <IP_ZT_U2> -p 10100"
+export AMI_APLICACION_PROCESADOR="IEventProcessor:tcp -h <IP_ZT_U2> -p 10100"
+export AMI_APLICACION_ANALITICA="ILossAnalytics:tcp -h localhost -p 10300"
+export AMI_APLICACION_NOTIFICADOR_PUBLICADO="tcp -h <IP_ZT_U3> -p 10400"   # alcanzable desde IceStorm
+scripts/nodo.sh analitica iniciar && scripts/nodo.sh aplicacion iniciar
+```
+
+PostgreSQL por defecto solo escucha en `localhost`. Para que el nodo 4 (otra PC) lea el histórico por JDBC hay que abrirlo con `listen_addresses` y `pg_hba.conf` de la PC del nodo 3 (es el clúster de usuario, sin `sudo`), o correr el nodo 4 en la misma PC que PostgreSQL, que es lo recomendable: el `LectorDataSet` lee decenas de GB.
+
+Orden de arranque: PostgreSQL, nodo 3, IceStorm, nodo 2, nodo 4, nodo 5. Cada nodo espera hasta 60 s a sus dependencias (`espera_dependencias_s`). Detener con `scripts/detener-todo.sh` o `scripts/nodo.sh <nodo> detener`: usan el PID guardado en `~/ami_miguel/run`, nunca `pkill java` (máquina compartida).
+
+Comprobación desde PORTATIL (los puertos deben conectar por ZeroTier):
+
+```bash
+for p in 10100 10200 10300 10443 10101; do nc -vz <IP_ZT_Ux> $p; done
+```
+
+Si un puerto no conecta, hay firewall en la U y no se abre sin `sudo`: correr ese cliente en la misma PC o usar un túnel `ssh -L`.
+
+## 7. Pruebas
+
+### 7.1 Pruebas unitarias (PORTATIL)
+
+```bash
+cd src && gradle test        # 68 pruebas: monolito, simulador y distribuida
+```
+
+La distribuida cubre: cola durable (confirmar, recuperación tras reinicio, cola de muertos, plazo vencido), Fork/Join frente a resultado esperado y sin cambio con distinto paralelismo, almacén columnar idéntico al origen y rechazo de archivos truncados, autenticación y zonas, excepciones tipadas a través de Ice, nombres de evento de la terminal, acumulador de balance, validador contra la referencia, mapeo de eventos y lector de CSV.
+
+### 7.2 Balance anual y validación (nodo 4)
+
+Con los nodos 3 y 4 arriba (el balance usa el almacenamiento y lee el histórico por JDBC):
+
+```bash
+export AMI_HOME=$HOME/ami_miguel && cd $AMI_HOME
+JAR=$(ls app/arquitectura-distribuida/build/libs/arquitectura-distribuida-*-all.jar)
+CFG=app/arquitectura-distribuida/config/arquitectura.yaml
+java -jar $JAR balance --config $CFG --anio 2025
+java -jar $JAR validar --config $CFG --referencia salida/anual_16_transformadores/balance_mensual_referencia.csv
+```
+
+El mismo balance se puede lanzar por el gateway con el rol `ADMIN` (así lo haría el COD):
+
+```bash
+java -jar $JAR cliente --config $CFG --usuario admin --clave admin123 --ejecutar-balance
+```
+
+Resultado esperado: 192 filas, 192 correctas (tolerancia 0,01 %), 42 transformador-mes críticos. El tiempo y los recursos quedan en `resultados/balance-distribuida.csv` (columnas `paralelismo` y `fuente`; `nucleos` es de la PC). Para la comparación, correr el balance del monolito en las mismas condiciones (`java -jar monolito-base-*-all.jar balance --anio 2025`, que registra en la tabla `corrida_balance` y en su propio `resultados/balance.csv`). Repetir 3 veces cada uno, con la tabla en caché y también tras descartar la caché si se puede, y reportar media y desviación. Medidas de referencia del portátil: distribuida 0,06 s con el nodo en servicio (14 a 16 s con `AMI_ANALITICA_FUENTE=postgres`) y monolito 113,9 s. Ver `docs/RENDIMIENTO.md`.
+
+El paralelismo se controla con `AMI_ANALITICA_PARALELISMO` (1 = secuencial, 0 = núcleos): correrlo con 1, 2, 4, 8 y 16 da la curva de escalabilidad del Fork/Join.
+
+### 7.3 Ingesta en tiempo real y simulador
+
+El simulador es el mismo para ambos destinos; `--endpoint` apunta a `9000` (monolito) o `10100` (distribuida).
+
+```bash
+cd src/simulador-ami
+java -jar build/libs/simulador-ami-*-all.jar --config config/simulacion.yaml \
+  --endpoint "IRecepcionDatagramas:tcp -h <IP_ZT_Ux> -p 10100" --modo rafaga --tasa 1000 --duracion 60 \
+  --forzar-last-gasp 20 --forzar-tamper 20
+```
+
+El simulador necesita los CSV de topología. En el portátil los toma de `data/raw/`; en una PC de la U hay que indicarlos con `--topologia ~/ami_miguel/salida/anual_16_transformadores` (`correr-experimento.sh` lo resuelve solo, o con la variable `SIM_TOPOLOGIA`).
+
+Los resultados (latencia por llamada, success rate, missing rate, críticos confirmados de N) salen por consola y en `resultados/simulador-*.csv`. Los percentiles se calculan después con Python sobre el CSV de llamadas.
+
+### 7.4 Protocolo experimental completo
+
+```bash
+cd ~/ami_miguel/app/arquitectura-distribuida
+scripts/correr-experimento.sh distributed <IP_ZT_Ux> 3     # nominal, ráfagas 100/500/1000/5000, críticos; 3 repeticiones
+scripts/correr-experimento.sh monolith    <IP_ZT_Uy> 3     # lo mismo contra el monolito
+```
+
+Deja en `~/ami_miguel/resultados/<destino>-<fecha>/`: un log y un resumen por escenario y repetición, y `entorno.txt` con `uptime`, núcleos y `ping`. Variables: `AMI_DURACION` (60 s por escenario) y `AMI_TASAS`. Reglas del experimento (D7 de `AGENTS.md`): mismas condiciones de hardware y red, una implementación a la vez, descartar corridas con carga ajena alta (`uptime` antes y después), medir el RTT de ZeroTier con `ping -c 100` antes de cada sesión, y si el simulador no puede correr en una PC de la misma red local, documentarlo como limitación.
+
+### 7.5 Fallo inducido (comparación de fiabilidad)
+
+Con una ráfaga de 500/s y 20 críticos corriendo, detener y volver a levantar el servidor unos segundos:
+
+```bash
+scripts/nodo.sh ingesta detener; sleep 4; scripts/nodo.sh ingesta iniciar     # distribuida
+scripts/detener.sh; sleep 4; scripts/iniciar.sh                              # monolito (carpeta monolito-base)
+```
+
+En el portátil, con `kill -9` al nodo 2 en tres cargas, no se perdió ningún datagrama confirmado y llegaron todos los críticos (`docs/RENDIMIENTO.md`). Los normales enviados mientras el nodo está abajo no se confirman porque el simulador no los reintenta. El nodo 2 reencola al arrancar lo que estaba en el diario sin confirmar.
+
+### 7.6 Dashboard, terminal y tercero
+
+```bash
+# Desde la carpeta que contiene certificados/ (por ejemplo ~/ami_miguel); usar las rutas completas del jar y del YAML
+# Dashboard del operador
+java -jar arquitectura-distribuida-*-all.jar dashboard --config config/arquitectura.yaml \
+  --usuario operador1 --clave operador1          # abre http://127.0.0.1:8081
+# En el YAML o con AMI_CLIENTES_GATEWAY: IAPIGateway:ssl -h <IP_ZT_U3> -p 10443
+
+# Terminal de campo: guarda y reenvía (si no hay conexión, queda en el diario local y se reintenta)
+java -jar ...-all.jar terminal --config ... --medidor SM-0009 --evento TAMPER --obs "sello roto"
+java -jar ...-all.jar terminal --config ... --reenviar
+
+# Consumidor externo: indicadores por el gateway; --repetir 2 muestra la caché del proxy
+java -jar ...-all.jar cliente --config ... --anio 2025 --mes 12 --repetir 2
+```
+
+Usuarios de ejemplo (YAML del nodo 3, `almacenamiento.usuarios`; el nodo 3 los copia a la tabla `usuario` de `ami_cod` al arrancar, guardando solo la huella de la clave; cambiarlos antes de la sustentación y reiniciar el nodo 3): `admin` (todo), `operador1` (todas las zonas), `operador2` (Comuna 2 y 22), `cuadrilla1` (reportes de campo), `tercero1` (solo indicadores). El dashboard recibe los cambios por callback (Observer): lanzar el simulador y ver cambiar los transformadores sin que la página consulte al servidor.
+
+## 8. Orquestar una demostración en vivo
+
+1. `scripts/iniciar-todo.sh` (o los pasos de la variante B) y comprobar los puertos.
+2. Abrir el dashboard y el monolito (`http://<IP_ZT_Uy>:8080`) lado a lado.
+3. Simulador contra cada uno con una ráfaga y eventos críticos forzados.
+4. Detener el nodo 2 / el monolito unos segundos para mostrar la diferencia de fiabilidad.
+5. Lanzar el balance en ambos y mostrar tiempo y validación 192/192.
+
+Probar este guion completo desde cero en las PC de la U antes de la fecha.
+
+## 9. Problemas frecuentes
+
+| Síntoma | Causa y arreglo |
+|---|---|
+| `IceSSL: server did not supply a certificate` | El certificado del servidor no se encadena a `confianza.p12`: regenerar con `generar-certificados.sh` (CA propia) y copiar el mismo `confianza.p12` al cliente |
+| `keystore password was incorrect` | `ssl.clave` distinta de la usada al generar |
+| `ClassNotFoundException ... ThreadPool` o nodos que se cuelgan | Se reemplazó el jar con el nodo corriendo. Detener los nodos antes de volver a copiar el jar |
+| El dashboard no recibe avisos | IceStorm no accesible desde el nodo 5, o `AMI_APLICACION_NOTIFICADOR_PUBLICADO` no es alcanzable desde IceStorm. Revisar `logs/aplicacion-*.log` (reintenta la suscripción cada 30 s) |
+| `No responde ITimeSeriesStore tras 60 s` | El nodo 3 no está arriba o el host es otro: revisar `AMI_*_TIME_SERIES_STORE` |
+| Todo llega como `Duplicado` al repetir una corrida | La clave es `(meter_id, ts)`. El simulador usa hora real creciente; si se reutiliza un replay con los mismos timestamps, vaciar `lectura_tiempo_real` |
+| El balance tarda mucho más que lo medido | La tabla no está en caché del SO o hay carga ajena (`uptime`); la PC es compartida |
+| Puerto ocupado | Cambiar el puerto en el YAML (o `AMI_<RUTA>`), siempre mayor que 1024 |
+| El simulador no conecta por ZeroTier | `nc -vz`; si hay firewall, correr el simulador en la misma PC |
+
+## 10. Limpieza al terminar
+
+```bash
+scripts/detener-todo.sh
+scripts/postgres-usuario.sh detener
+# opcional: borrar solo lo propio, nunca el dataset ni el archivo "s"
+rm -rf ~/ami_miguel/app ~/ami_miguel/run ~/ami_miguel/logs ~/ami_miguel/icestorm ~/ami_miguel/datos
+```
+
+`~/ami_miguel/` es la carpeta de trabajo del proyecto (no se borra entera: contiene herramientas y muestras reutilizables).

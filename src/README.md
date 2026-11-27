@@ -1,14 +1,15 @@
 # Código fuente
 
-Tres módulos independientes que comparten únicamente el contrato del datagrama R12.
+Tres módulos independientes que comparten únicamente el contrato del datagrama R12 (`contrato/AMI.ice`).
 
 ```text
 src/
 ├── settings.gradle, build.gradle    Build de Gradle: un subproyecto por módulo, configuración común
 ├── gradlew, gradle/wrapper/         Wrapper de Gradle 8.12
-├── contrato/AMI.ice                 Contrato R12 en Slice (ZeroC Ice 3.7)
+├── contrato/AMI.ice                 Contrato R12 en Slice (ZeroC Ice 3.7), común a los tres módulos
+├── contrato/AMIDistribuida.ice      Interfaces internas de la distribuida (solo ese módulo)
 ├── monolito-base/                   Implementación de línea base para la comparación
-├── arquitectura-distribuida/        Implementación refinada con los patrones (pendiente)
+├── arquitectura-distribuida/        Implementación de los 5 nodos del Deployment con los patrones
 └── simulador-ami/                   Generador de carga con dispositivos simulados
 ```
 
@@ -22,12 +23,16 @@ src/
 
 | Puerto | Componente | Módulo |
 |---|---|---|
-| 9000/tcp | Ingesta de datagramas (Ice, `IRecepcionDatagramas`) | Ambos |
+| 9000/tcp | Ingesta de datagramas del monolito (Ice, `IRecepcionDatagramas`) | Monolito |
 | 8080/tcp | Consola del monolito (HTTP, polling) | Monolito |
-| 10000/tcp | Bus de eventos entre ingesta y servidor COD (Ice) | Distribuida |
-| 10001/tcp | Analítica anual: ejecución del balance e indicadores (Ice) | Distribuida |
-| 8443/tcp | Consola del COD (HTTPS y WebSocket seguro). En el diagrama es 443; en la U se usa 8443 porque sin `sudo` no se pueden abrir puertos menores que 1024 | Distribuida |
-| 5432/tcp | PostgreSQL | Ambos |
+| 10100/tcp | N2: `MessageQueue` (`IRecepcionDatagramas`, `IMessageConsumer`, `IEventProcessor`) | Distribuida |
+| 10200/tcp | N3: `RepositorioAMI` (`ITimeSeriesStore`) y `RepositorioConfig` (`IConfigStore`) | Distribuida |
+| 10300/tcp | N4: `MotorPerdidas` (`ILossAnalytics`) | Distribuida |
+| 10443/ssl | N5: `APIGateway` y `IStateStream`. En el diagrama es el único puerto SSL; mayor que 1024, no hace falta `sudo` | Distribuida |
+| 10101, 10102, 10199/tcp | IceStorm bajo IceBox: gestor de tópicos, publicación y administración | Distribuida |
+| 10400/tcp | N5: `NotificadorEstados`, destino de IceStorm (interno) | Distribuida |
+| 8081/tcp | Página local del `DashboardCOD` (solo 127.0.0.1) | Cliente |
+| 5432/tcp | PostgreSQL (solo localhost, o la PC del nodo 3) | Ambos |
 
 ## Convenciones de código
 

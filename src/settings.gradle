@@ -1,6 +1,6 @@
 rootProject.name = 'smartgrid-ami'
 
 // Cada modulo tiene su propio build.gradle y compila el contrato por su cuenta.
-// arquitectura-distribuida se agrega cuando tenga codigo.
 include 'monolito-base'
 include 'simulador-ami'
+include 'arquitectura-distribuida'

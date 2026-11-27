@@ -41,6 +41,7 @@ JAR=build/libs/simulador-ami-0.1.0-all.jar
 java -jar $JAR --config config/simulacion.yaml --target monolith --modo nominal --duracion 60
 java -jar $JAR --config config/simulacion.yaml --target monolith --modo rafaga --tasa 2000 --duracion 60 --forzar-last-gasp 20
 java -jar $JAR --config config/simulacion.yaml --endpoint "IRecepcionDatagramas:tcp -h 10.147.20.65 -p 9000" --modo rafaga
+java -jar $JAR --config config/simulacion.yaml --target distributed --modo rafaga --tasa 1000 --duracion 60     # distribuida: puerto 10100
 ```
 
 | Opción | Efecto |

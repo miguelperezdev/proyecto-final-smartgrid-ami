@@ -1,73 +1,182 @@
-# Configuracion de la arquitectura distribuida (5 nodos del Deployment).
-# Middleware: ZeroC Ice 3.7. El broker es un patron implementado sobre Ice (BusEventosAMI).
-# Borrador: los valores se ajustan cuando se implemente el modulo (fase F9 de AGENTS.md).
+# Configuracion de la arquitectura distribuida (Deployment de 5 nodos). Middleware: ZeroC Ice 3.7.
+# El canal de eventos es IceStorm (IceBox). Cada seccion corresponde a un nodo del diagrama.
+#
+# Cualquier valor se puede sobrescribir con AMI_<RUTA>, por ejemplo:
+#   AMI_ALMACENAMIENTO_SERIES_URL=jdbc:postgresql://localhost:5433/ami_series
+#   AMI_INGESTA_TIME_SERIES_STORE="ITimeSeriesStore:tcp -h 10.147.20.70 -p 10200"
+# Asi cada PC de la U cambia hosts y puertos sin editar este archivo (ver scripts/ y README.md).
 
 datos:
   zona_horaria: America/Bogota
 
-# Nodo 1. Ingesta y mensajeria
-ingesta:
-  adaptador: RecepcionAMI
-  endpoints: tcp -h 0.0.0.0 -p 9000
-  identidad: IRecepcionDatagramas
-  hilos: 8
+# Propiedades de Ice comunes a todos los nodos (cada nodo agrega las suyas en <nodo>.ice).
+ice:
+  Ice.MessageSizeMax: 10240
+  Ice.Warn.Connections: 1
 
-bus_eventos:
-  endpoints: tcp -h 0.0.0.0 -p 10000
-  colas:
-    telemetria:
-      durable: true
-    eventos_criticos:
-      durable: true
-      eventos: [LAST_GASP, TAMPER]
-    mensajes_muertos:
-      durable: true
-      max_reintentos: 5
-  reintento:
-    espera_inicial_ms: 200
-    espera_maxima_ms: 5000
-
-# Nodo 2. Servidor de procesamiento y supervision COD
-procesamiento:
-  bus: BusEventosAMI:tcp -h localhost -p 10000
-  consumidores: 4
-  prefetch: 50
-  clave_idempotencia_lecturas: [meter_id, timestamp]
-  clave_idempotencia_alarmas: [meter_id, timestamp, event_code]
-
-aplicacion:
-  # 443 en el diagrama; 8443 en la U porque sin sudo no se pueden abrir puertos < 1024.
-  https: 8443
-  websocket: /ws/estado
-  replicas: 2
-  # Las zonas no se escriben a mano: salen de la columna zona de circuitos.csv
-  # (Comuna 2, Comuna 22, Comuna 3 y Comuna 8 en el dataset actual).
-  zonas_desde: circuitos.csv
-
-# Nodo 3. Analitica anual
-analitica:
-  endpoints: tcp -h 0.0.0.0 -p 10001
-  paralelismo: 0          # 0 = numero de nucleos disponibles (ForkJoinPool)
-  unidad_trabajo: mes-transformadores
-  transformadores_por_tarea: 50
-
-# Nodo 4. Servidor de base de datos
-base_datos:
-  url: jdbc:postgresql://localhost:5432/ami_series
-  usuario: ami
-  clave: ami
-  particion_historico: mes
-  relacional:
+# ------------------------------------------------------------------ Nodo 3. Nodo de almacenamiento (puerto 10200)
+almacenamiento:
+  endpoints: tcp -h 0.0.0.0 -p 10200
+  # RepositorioConfig (topologia) y RepositorioAMI (series, historico, alarmas, balance).
+  config:
     url: jdbc:postgresql://localhost:5432/ami_cod
     usuario: ami
     clave: ami
+  series:
+    url: jdbc:postgresql://localhost:5432/ami_series
+    usuario: ami
+    clave: ami
+  ice:
+    Ice.ThreadPool.Server.Size: 8
+    Ice.ThreadPool.Server.SizeMax: 16
+  # Roles: ADMIN (todo), OPERADOR (zonas asignadas), CAMPO (reportes de campo), EXTERNO (solo indicadores).
+  # Las zonas se escriben como en circuitos.csv; "*" = todas. Cambiar las claves antes de un despliegue real.
+  # El nodo 3 las copia a la tabla usuario de ami_cod al arrancar (solo la huella de la clave). Reiniciar el nodo 3
+  # para aplicar cambios.
+  usuarios:
+    - { nombre: admin, clave: admin123, rol: ADMIN, zonas: ["*"] }
+    - { nombre: operador1, clave: operador1, rol: OPERADOR, zonas: ["*"] }
+    - { nombre: operador2, clave: operador2, rol: OPERADOR, zonas: ["Comuna 2", "Comuna 22"] }
+    - { nombre: cuadrilla1, clave: cuadrilla1, rol: CAMPO, zonas: [] }
+    - { nombre: tercero1, clave: tercero1, rol: EXTERNO, zonas: [] }
 
-# Nodo 5. Gateway de APIs en DMZ
-gateway:
-  https: 8444
-  sujeto_real: IConsultaIndicadores:tcp -h localhost -p 10001
-  cache_s: 60
+# Particiones mensuales de lectura_historica que se crean al importar y al arrancar el almacenamiento.
+importacion:
+  anios: [2025]
+  directorio_temporal: tmp/duckdb
+  memoria_duckdb: 2GB
+  buffer_copy_kb: 1024
+
+# ------------------------------------------------------------------ Nodo 2. Ingesta y mensajeria (puerto 10100)
+ingesta:
+  # IRecepcionDatagramas (productores), IMessageConsumer (workers) e IEventProcessor (nodo 5).
+  endpoints: tcp -h 0.0.0.0 -p 10100
+  identidad: IRecepcionDatagramas
+  config_store: IConfigStore:tcp -h localhost -p 10200
+  time_series_store: ITimeSeriesStore:tcp -h localhost -p 10200
+  espera_dependencias_s: 60
+  validacion:
+    voltaje_max: 50000.0
+    potencia_max_kw: 100000.0
+  # MessageQueue: colas durables con diario en disco (sobreviven a un reinicio).
+  cola:
+    directorio: datos/cola
+    # true = el ACK al productor sale despues del fsync (confirmacion en grupo). false = solo en memoria del SO.
+    fsync: true
+    # Sin confirmacion de un worker en este plazo, el mensaje vuelve a la cola.
+    plazo_proceso_ms: 30000
+    # Tras estos intentos fallidos el mensaje pasa a la cola de mensajes muertos.
+    max_reintentos: 5
+    capacidad: 2000000
+  # IngestWorker {1..N}: consumidores competitivos.
+  trabajadores: 4
+  # Maximo de mensajes por lote. Es adaptativo: se toma lo que haya pendiente. Con 50 se guardaban unas 47 mil
+  # lecturas/s; con 2000, unas 243 mil/s, sin cambiar la latencia con poca carga (portatil, 2026-11-27).
+  prefetch: 2000
+  espera_cola_ms: 200
+  # Para el comando "trabajador" (workers en otra JVM o PC): donde esta el nodo 2.
+  trabajador:
+    nodo_ingesta: tcp -h localhost -p 10100
+  # IceStorm (IceBox): el procesador publica aqui los cambios de estado.
+  icestorm:
+    gestor_topicos: AMI/TopicManager:tcp -h localhost -p 10101
+    topico: estados-red
+    reintento_ms: 5000
+  ice:
+    Ice.ThreadPool.Server.Size: 8
+    Ice.ThreadPool.Server.SizeMax: 32
+
+# ------------------------------------------------------------------ Nodo 4. Analitica anual (puerto 10300)
+analitica:
+  endpoints: tcp -h 0.0.0.0 -p 10300
+  config_store: IConfigStore:tcp -h localhost -p 10200
+  time_series_store: ITimeSeriesStore:tcp -h localhost -p 10200
+  # LectorDataSet lee el historico directamente de PostgreSQL (una particion mensual por tarea).
+  series:
+    url: jdbc:postgresql://localhost:5432/ami_series
+    usuario: ami
+    clave: ami
+  # columnar = copia columnar local mapeada en memoria (comando "columnar"); postgres = leer cada particion por JDBC.
+  # Si la copia falta o es de una carga anterior, la corrida lee de PostgreSQL y lo avisa en el log.
+  fuente: columnar
+  columnar:
+    directorio: datos/columnar
+    # Solo en el servicio: deja las paginas en memoria al arrancar el nodo 4 (9 bytes por lectura en la cache).
+    precargar: true
+    hilos_construccion: 4
+  anio_precarga: 2025
+  # Fork/Join: 0 = una hebra por nucleo.
+  paralelismo: 0
+  # Unidad de trabajo = un mes x un bloque de transformadores. 0 = todos los transformadores en una tarea por mes.
+  transformadores_por_tarea: 50
+  fetch_size: 10000
+  # Hebras de PostgreSQL por consulta. 0 = el paralelismo viene solo del Fork/Join (igual que el monolito).
+  postgres_paralelo: 0
+  # umbral | umbral_y_alarma
+  estrategia: umbral
+  espera_dependencias_s: 60
 
 perdidas:
   umbral_critico_pct: 8.0
-  agregar_por: circuito
+  tolerancia_validacion_pct: 0.01
+
+# ------------------------------------------------------------------ Nodo 5. Servidor de aplicacion
+aplicacion:
+  gateway:
+    # En la U se usa 10443 (sin sudo no se abre el 443). ssl exige el keystore de la seccion ssl.
+    endpoints: ssl -h 0.0.0.0 -p 10443
+    # Cache del proxy para los indicadores (segundos).
+    cache_s: 60
+  # NotificadorEstados: donde IceStorm entrega los avisos. "publicado" debe ser alcanzable desde el nodo 2.
+  notificador:
+    endpoints: tcp -h 0.0.0.0 -p 10400
+    publicado: tcp -h localhost -p 10400
+  icestorm:
+    gestor_topicos: AMI/TopicManager:tcp -h localhost -p 10101
+    topico: estados-red
+    reintento_ms: 5000
+  # Resincronizacion del estado cacheado con la base (los avisos de IceStorm son sin garantia de entrega).
+  refresco_estado_s: 30
+  ingesta: IRecepcionDatagramas:tcp -h localhost -p 10100
+  procesador: IEventProcessor:tcp -h localhost -p 10100
+  time_series_store: ITimeSeriesStore:tcp -h localhost -p 10200
+  config_store: IConfigStore:tcp -h localhost -p 10200
+  analitica: ILossAnalytics:tcp -h localhost -p 10300
+  espera_dependencias_s: 60
+  sesion_minutos: 120
+  ice:
+    Ice.ThreadPool.Server.Size: 8
+    Ice.ThreadPool.Server.SizeMax: 32
+
+# ------------------------------------------------------------------ SSL (canal del gateway, puerto 10443)
+# Los certificados se generan con scripts/generar-certificados.sh. Con ssl.habilitado=false el gateway y los
+# clientes usan tcp (solo para desarrollo). Los clientes (dashboard, terminal, tercero) usan el truststore.
+ssl:
+  habilitado: true
+  keystore: certificados/servidor.p12
+  truststore: certificados/confianza.p12
+  clave: ami-clave-ssl
+
+# ------------------------------------------------------------------ Clientes
+clientes:
+  gateway: IAPIGateway:ssl -h localhost -p 10443
+  dashboard:
+    usuario: operador1
+    clave: operador1
+    # Pagina del dashboard (vista MVC). Solo escucha en la maquina del operador.
+    http_host: 127.0.0.1
+    http_puerto: 8081
+  terminal:
+    usuario: cuadrilla1
+    clave: cuadrilla1
+    # Reportes pendientes (store-and-forward de la terminal).
+    diario: datos/terminal-pendientes.log
+  externo:
+    usuario: tercero1
+    clave: tercero1
+
+metricas:
+  directorio: resultados
+  intervalo_reporte_s: 5
+  # Una fila por datagrama (para percentiles con Python).
+  registrar_cada_datagrama: true

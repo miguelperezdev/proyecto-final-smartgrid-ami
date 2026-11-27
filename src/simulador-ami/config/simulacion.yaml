@@ -2,9 +2,9 @@
 # Emite datagramas R12 por Ice hacia la implementacion elegida con --target. El trafico no cambia con el destino.
 
 objetivos:
-  # Proxy Ice de IRecepcionDatagramas. Para la PC de la U por ZeroTier: -h 10.147.20.65
+  # Proxy Ice de IRecepcionDatagramas. Monolito: puerto 9000. Distribuida: puerto 10100 (MessageQueue, nodo 2). En la U: -h <IP de ZeroTier>
   monolith: "IRecepcionDatagramas:tcp -h localhost -p 9000"
-  distributed: "IRecepcionDatagramas:tcp -h localhost -p 9000"
+  distributed: "IRecepcionDatagramas:tcp -h localhost -p 10100"
 objetivo_por_defecto: monolith
 
 # Sin ACK en este tiempo, el datagrama cuenta como no confirmado (perdido o reintento si es critico).

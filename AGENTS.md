@@ -265,10 +265,10 @@ Si se confirma, el clasificador del proyecto debe incorporar la alarma como señ
 ## Pendientes
 
 1. ~~Confirmar la hipótesis de `TAMPER_ALARM`~~. Refutada; ver "Hallazgos sobre la clasificación".
-2. ~~Escribir el importador~~. Hecho en el monolito (`ImportadorDatosPiloto`); falta el de la distribuida.
-3. Balance mensual: hecho y validado en el monolito (enero 80/80 y año de 16 transformadores 192/192). Falta la distribuida.
+2. ~~Escribir el importador~~. Hecho en el monolito y en la distribuida (`ImportadorDatosPiloto`, con particiones mensuales).
+3. Balance mensual: hecho y validado en el monolito (enero 80/80 y año de 16 transformadores 192/192) y en la distribuida (192/192 con Fork/Join).
 4. ~~Umbral configurable~~. `perdidas.umbral_critico_pct` en `application.yaml` y `arquitectura.yaml`.
-5. Medir tiempos de la versión distribuida sobre `anual_16_transformadores` para la comparación experimental del informe.
+5. Medir en la U los tiempos de las dos implementaciones sobre `anual_16_transformadores` para la comparación experimental del informe (guion en `docs/DESPLIEGUE_DISTRIBUIDO_ZEROTIER.md`).
 6. Incorporar las cifras de este documento al informe y al anexo de uso de IA.
 
 ## Convenciones de trabajo
@@ -657,7 +657,7 @@ El estado de cada fase está en D13.
 | **F6. Consola por polling** | `ServidorConsola`, endpoints JSON, página HTML | Consola en `:8080` | Con el simulador corriendo, la consola muestra el cambio de estado y la alarma en menos de `polling_ms` + 1 s, filtrando por zona |
 | **F7. Despliegue en la U y corrida piloto** | Scripts `desplegar`, `importar`, `iniciar`, `detener`, `correr-experimento` | Monolito funcionando en la U, con el simulador por ZeroTier | Arranque desde cero siguiendo solo el `README.md` del módulo. Primera tabla de resultados: carga nominal, ráfaga y balance anual |
 | **F8. Corrección de documentación** | Resolver las inconsistencias de D9 | `README.md`, `src/README.md`, READMEs y YAML de cada módulo | Ningún documento contradice el Deployment de 5 nodos |
-| **F9. Arquitectura distribuida** | Fuera del alcance de esta parte; se planifica cuando el monolito pase F7 | Plan propio en este archivo | El simulador y el contrato no cambian |
+| **F9. Arquitectura distribuida** | Los 5 nodos del PDF `Deployment proyecto.pdf` (ver D14) | `src/arquitectura-distribuida`, `docs/CAMBIOS_AL_DEPLOYMENT.md` y `docs/DESPLIEGUE_DISTRIBUIDO_ZEROTIER.md` | El simulador y `AMI.ice` no cambian; balance 192/192 y mismo tráfico contra los dos destinos |
 
 ### Escenarios experimentales previstos (se definen en detalle en F7)
 
@@ -670,6 +670,8 @@ El estado de cada fase está en D13.
 | Análisis anual | Muestra anual de 16 transformadores (y mes completo de 80) | Tiempo total, CPU, memoria, filas por segundo |
 
 ## D9. Inconsistencias detectadas en la documentación actual
+
+**Estado (2026-11-20):** I1 a I9 están corregidas. Además, el Deployment vigente es `docs/diagramas/deployment/Deployment proyecto.pdf` (puertos SSL 10443 y TCP 10100, 10200 y 10300, IceStorm bajo IceBox). `CAMBIOS_DEPLOYMENT_PROYECTO_FINAL.md` describe una versión anterior (puertos 9000, 10000 y 10001) y quedó marcado como obsoleto. Donde esta tabla dice `:10000` o `:10001`, leer los puertos del PDF.
 
 Se corrigen en la fase F8, pero cualquier agente debe conocerlas para no construir sobre lo que está mal.
 
@@ -695,7 +697,9 @@ Se corrigen en la fase F8, pero cualquier agente debe conocerlas para no constru
 | P4 | Hipótesis `TAMPER_ALARM` → `ALTO RIESGO` | **Resuelto: refutada.** Estrategia por defecto `umbral` (Parte I, "Hallazgos sobre la clasificación") | — |
 | P5 | Cómo envía la terminal de campo sus reportes | Operación `reportarEventoCampo` aparte o datagrama `Tamper` con el `meter_id` afectado | Simulador completo (no bloquea el monolito) |
 | P6 | Si hay una segunda PC en la U para correr el simulador | Preguntar al profesor | Calidad de las mediciones de F7 |
-| P7 | Si el broker de la distribuida usa IceStorm o un `BusEventosAMI` propio sobre Ice | Se decide al planificar F9. IceStorm no tiene colas durables, así que la durabilidad tendría que construirse aparte | F9 |
+| P7 | Si el broker de la distribuida usa IceStorm o un `BusEventosAMI` propio sobre Ice | **Resuelto:** el PDF pone IceStorm bajo IceBox en el nodo 2, así que el broker es IceStorm real (avisos de estado, sin garantía de entrega) y la durabilidad la da un servicio propio `MessageQueue` con diario en disco y fsync | — |
+| P9 | Si IceStorm (C++) existe en las PC de la U | `scripts/diagnostico-u.sh` muestra si hay `icebox`. Sin `sudo`: correr IceStorm en el portátil por ZeroTier o aceptar el modo degradado (resincronización cada `refresco_estado_s`). Ver `docs/DESPLIEGUE_DISTRIBUIDO_ZEROTIER.md` | F9 en la U |
+| P10 | `PersistirDatagramasEmisor` (nodo 1 del PDF) | No está en el simulador: se mantiene idéntico para los dos destinos y reintenta los críticos con espera exponencial. Decidir si se deja marcado en el diagrama o se implementa (`docs/CAMBIOS_AL_DEPLOYMENT.md`, punto 12) | Fidelidad al diagrama |
 | P8 | Volumen del análisis anual en la U | **Medido: la muestra anual ocupa 11 GB** en `lectura_historica` (sin índices). Verificar el espacio libre en la U con el diagnóstico | F7 con la muestra anual |
 
 ## D11. Riesgos
@@ -719,7 +723,7 @@ Se corrigen en la fase F8, pero cualquier agente debe conocerlas para no constru
 - Cada fase termina con sus pruebas pasando y con este archivo actualizado (decisiones, cifras medidas y pendientes resueltos).
 - Commits por fase, por ejemplo `Feat(Monolito): importador de telemetria con COPY` o `Feat(Contrato): define IRecepcionDatagramas en Slice`.
 
-## D13. Estado de la implementación (2026-11-16)
+## D13. Estado de la implementación del monolito (2026-11-16)
 
 Rama `feat/monolito-base`. Todo se probó en el portátil (16 núcleos, 15 GB de RAM, PostgreSQL 17 de usuario en el puerto 5433).
 
@@ -734,7 +738,7 @@ Rama `feat/monolito-base`. Todo se probó en el portátil (16 núcleos, 15 GB de
 | F6. Consola por polling | Hecha | `GET /api/zonas`, `/api/estado`, `/api/alarmas`, `/api/balance`, `/api/metricas`; ciclo de alarmas por `POST` |
 | F7. Despliegue en la U | Scripts listos (`desplegar.sh`, `iniciar.sh`, `detener.sh`, `importar.sh`, `postgres-usuario.sh`, `diagnostico-u.sh`); falta ejecutarlos en la U | — |
 | F8. Documentación | Hecha: I1 a I9 corregidas | `README.md`, `src/README.md`, READMEs y YAML de los módulos |
-| F9. Distribuida | Pendiente | — |
+| F9. Distribuida | Hecha en el portátil (D14); falta la U | `src/arquitectura-distribuida`, 68 pruebas entre los tres módulos |
 
 ### Resultados medidos en el portátil (referencia, no son los del informe)
 
@@ -767,8 +771,65 @@ Los resultados del informe deben salir de la U, con las dos implementaciones en 
 
 ### Siguiente paso
 
-1. Correr `scripts/diagnostico-u.sh` en la U y resolver P1, P2 y P6.
-2. `scripts/desplegar.sh`, levantar PostgreSQL, importar enero y la muestra anual, y repetir allá la tabla de resultados.
-3. Definir el protocolo experimental final (escenarios de D8 con 3 repeticiones) y un script `correr-experimento.sh`.
-4. Planificar F9 (distribuida) empezando por P7 (IceStorm o `BusEventosAMI` propio).
+1. Correr `scripts/diagnostico-u.sh` en la U y resolver P1, P2, P6 y P9.
+2. `scripts/desplegar.sh` de cada módulo, levantar PostgreSQL, importar enero y la muestra anual, y repetir allá la tabla de resultados de las dos implementaciones.
+3. Correr `src/arquitectura-distribuida/scripts/correr-experimento.sh` contra cada implementación (3 repeticiones, mismas condiciones).
+4. Corregir el Deployment según `docs/CAMBIOS_AL_DEPLOYMENT.md` y decidir P10.
 
+---
+
+## D14. Arquitectura distribuida (2026-11-20)
+
+Implementación de los 5 nodos del PDF en `src/arquitectura-distribuida` (paquete `co.edu.icesi.ami.distribuida`). Contrato interno en `src/contrato/AMIDistribuida.ice`; el monolito y el simulador solo compilan `AMI.ice`. Documentación: `src/arquitectura-distribuida/README.md` (nodos, patrones, flujo), `docs/CAMBIOS_AL_DEPLOYMENT.md` (lo que no está en el diagrama) y `docs/DESPLIEGUE_DISTRIBUIDO_ZEROTIER.md` (despliegue, pruebas y experimentos).
+
+### Decisiones
+
+| # | Decisión | Justificación |
+|---|---|---|
+| 1 | IceStorm real bajo IceBox como Broker; `MessageQueue` propio con diario en disco para la durabilidad | El PDF lo dibuja así; IceStorm no tiene colas durables (P7) |
+| 2 | ACK al productor después del fsync (confirmación en grupo, el fsync fuera del candado) | "Lo confirmado nunca se pierde" sin un fsync por mensaje |
+| 3 | `IngestWorker` consumidores competitivos: persisten, procesan, confirman; los críticos primero; plazo, reintentos y cola de muertos | Reliable Messaging y Competing Consumer |
+| 4 | `ProcesadorEventos` guarda estado y alarmas y publica en IceStorm; `NotificadorEstados` resincroniza con la base cada 30 s | Los avisos de IceStorm no garantizan entrega ni orden (el contador de lecturas solo avanza) |
+| 5 | Balance en Java con Fork/Join (mes × bloque de transformadores), `LectorDataSet` por JDBC en la JVM del nodo 4, `max_parallel_workers_per_gather = 0` | Mismo cálculo que el monolito: la única variable es la arquitectura |
+| 6 | Gateway por SSL con CA propia (`scripts/generar-certificados.sh`) | IceSSL exige que el certificado del servidor se encadene a un ancla de confianza; un autofirmado de hoja no sirve |
+| 7 | Dashboard como cliente Java con callback bidireccional y página local (127.0.0.1:8081) | Observer real: el servidor empuja; la página solo lee la copia local |
+| 8 | Configuración en `arquitectura.yaml` con sobrescritura `AMI_<RUTA>` | Cada PC de la U cambia hosts sin editar archivos |
+| 10 | Balance sobre `AlmacenColumnar` (copia derivada, mapeada en memoria) con una tarea Fork/Join por (mes, medidor); se recorren todas las lecturas, sin agregados precalculados | El tiempo estaba en traer 151 millones de filas por JDBC. PostgreSQL sigue siendo la fuente de verdad y la alternativa (`analitica.fuente`). Declarar en el informe que la mayor parte de la mejora es del formato |
+| 11 | Diario preasignado con CRC32C, `prefetch` 2000 y un worker dedicado a críticos | Menor latencia de `fsync` y 5 veces más persistencia (`docs/RENDIMIENTO.md`) |
+| 9 | `GestorAutenticacion` consulta las cuentas en `IConfigStore` (`buscarCuenta`); el nodo 3 las sincroniza del YAML (`almacenamiento.usuarios`) a `ami_cod` con huella PBKDF2 | Es la relación dibujada en el Deployment |
+
+### Resultados medidos en el portátil (referencia, no son los del informe)
+
+| Medición | Resultado |
+|---|---|
+| Importación de la muestra anual a tablas particionadas por mes | 151.372.800 filas en 311 s; 1.051.200 por identificador en los 144; 16.819.200 de macromedidores y 134.553.600 de clientes |
+| Balance anual (nodo en servicio, columnar, 8 hilos) | 0,06 s; leyendo de PostgreSQL 14 a 16 s; monolito 113,9 s (`docs/RENDIMIENTO.md`) |
+| Validación anual | 192/192; diferencia máxima 0,0018 % en inyectada y 0,0013 % en registrada; 42 transformador-mes críticos |
+| Ingesta, cola en disco | ACK p50 449 us a 2.000/s; unas 259.000 lecturas/s guardadas y procesadas con lotes de 100 |
+| `kill -9` al nodo 2 en tres cargas | 0 confirmados perdidos; 845 de 845 críticos |
+| Caché del proxy (indicadores) | 36,7 ms la primera, 2,9 ms la segunda |
+| Observer | 536 avisos recibidos por un dashboard durante una ráfaga de 200/s por 4 s, sin consultar al servidor |
+
+Las cifras de latencia no son comparables 1 a 1 con el monolito (ACK tras `COMMIT` de PostgreSQL frente a ACK tras fsync): la comparación válida es con el mismo guion y la misma PC en la U.
+
+### Verificación de flujos (2026-11-27, portátil)
+
+Probado de punta a punta: balance y validación 192/192 (por comando y por el gateway con `ADMIN`); monolito con enero 80/80; ráfaga de 1.000/s sin pérdidas; fallo inducido del nodo 2 (6.850 confirmados = 6.850 en la base, 25/25 críticos); `IngestWorker` en proceso aparte; `iniciar-todo.sh` y `detener-todo.sh`; ciclo de alarmas y restricción de zonas desde el dashboard (200, 409, 403); rechazo por rol; terminal con guardar y reenviar; caché del proxy. No probado: nada en las PC de la U, ni el reparto en varias máquinas.
+
+### Trampas aprendidas
+
+| Trampa | Qué pasa | Qué hacer |
+|---|---|---|
+| Un servant de Ice no puede implementar dos interfaces Slice | `inherits unrelated defaults for _iceDispatch` | Un servant por interfaz (`comoObservador()`, `comoFeed()`, `stream()`) |
+| `com.zeroc:icessl` no viene con `ice` | `PluginInitializationException: IceSSL.PluginFactory not found` | Dependencia `com.zeroc:icessl:3.7.10` |
+| IceSSL: contraseñas | `IceSSL.KeystorePassword` abre el almacén y `IceSSL.Password` es la de la clave privada | Fijar las dos |
+| Certificado autofirmado de hoja | `IceSSL: server did not supply a certificate` aunque el handshake complete (Ice exige una cadena verificable) | CA propia y certificado firmado por ella |
+| Callback bidireccional | `NoEndpointException` al llamar al proxy recibido del cliente | `ice_fixed(current.con)` antes de usarlo |
+| Reemplazar el jar con los nodos corriendo | `ClassNotFoundException` en un hilo de Ice y llamadas que se cuelgan | Detener los nodos antes de copiar el jar |
+| `[["java:package:..."]]` en el Slice sin `Ice.Package.contrato` | Las excepciones del contrato llegan al cliente como `UnknownUserException` | `ArranqueIce` fija la propiedad; lo cubre `ExcepcionesRemotasTest` |
+| Zonas de usuario escritas como "Comuna 2" | El dataset dice "Comuna 2 (Granada / Santa Mónica)" y el operador no veía nada | Coincidencia por nombre completo o corto (sin confundir 2 con 22) |
+| Scripts que hacen `cd $AMI_HOME` | Rompen rutas relativas de `--origen` y de los certificados | `importar.sh` las vuelve absolutas y los certificados se generan en `$AMI_HOME` |
+| `/tmp` es tmpfs | El `fsync` cuesta 0 y las latencias de la cola salen falsas (p50 114 us) | Medir con `AMI_HOME` en disco (`df -T`) |
+| Primer `nextval` de una secuencia | Deja `last_value` en 1 igual que sin usar: una copia desactualizada parecía vigente | Leer `CASE WHEN is_called THEN last_value ELSE 0 END` |
+| `AlreadySubscribed` al renovar en IceStorm | No es un error | Tratarlo como suscripción vigente |
+| `TopicExists` y `InvalidSubscriber` | El compilador exige capturarlos o no | Captura exacta según la firma |

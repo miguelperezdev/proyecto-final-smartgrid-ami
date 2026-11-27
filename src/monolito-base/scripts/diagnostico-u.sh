@@ -26,8 +26,12 @@ if command -v docker >/dev/null; then docker ps >/dev/null 2>&1 && echo "docker 
 seccion "ZeroC Ice"
 command -v slice2java || echo "slice2java no instalado (no hace falta: el jar trae Ice)"
 
-seccion "Puertos ocupados del proyecto (9000, 8080, 5432)"
-ss -ltn 2>/dev/null | awk 'NR==1 || /:(9000|8080|5432) /'
+seccion "IceStorm (solo la distribuida): hace falta 'icebox' y el servicio IceStorm de Ice 3.7"
+for b in icebox icebox++11 iceboxadmin; do printf '%-12s %s\n' "$b" "$(command -v $b || echo '-')"; done
+ls /usr/lib/*/libIceStormService* /usr/lib/libIceStormService* 2>/dev/null | head -2 || true
+
+seccion "Puertos ocupados del proyecto (monolito 9000, 8080; distribuida 10100-10102, 10199, 10200, 10300, 10400, 10443; 5432)"
+ss -ltn 2>/dev/null | awk 'NR==1 || /:(9000|8080|5432|101[0-9][0-9]|10199|10200|10300|10400|10443) /'
 
 seccion "ZeroTier"
 ip -4 addr 2>/dev/null | awk '/zt/ {print}' | head -5 || true

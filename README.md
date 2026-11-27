@@ -19,13 +19,13 @@ Refinamiento arquitectónico del sistema de operación, telemetría masiva y bal
 |---|---|
 | Fase 1. Retroalimentación de CUC y Deployment, drivers y escenarios QAW | Completada |
 | Fase 2. Estilos y patrones arquitectónicos | Completada |
-| Fase 3. Diagramas UML 2.5 (CUC y Deployment) | Completada; Deployment de 5 nodos en revisión |
+| Fase 3. Diagramas UML 2.5 (CUC y Deployment) | Completada; ajustes finales del Deployment en `docs/CAMBIOS_AL_DEPLOYMENT.md` |
 | Fase 4. Implementación monolítica (`src/monolito-base`) | Implementada y validada contra la referencia (enero, 80 transformadores) |
-| Fase 4. Implementación distribuida (`src/arquitectura-distribuida`) | Pendiente |
-| Simulador concurrente de dispositivos AMI (`src/simulador-ami`) | Medidores y macromedidores implementados; terminales de campo pendientes |
-| Análisis del año de mediciones y detección de pérdidas | Implementado en el monolito (secuencial) |
-| Consola de monitoreo en tiempo real | Monolito por polling implementada; distribuida (Observer) pendiente |
-| Validación experimental comparativa | Pendiente (requiere la distribuida) |
+| Fase 4. Implementación distribuida (`src/arquitectura-distribuida`) | Implementada y validada en el portátil (balance 192/192, ingesta, Observer, SSL); falta el despliegue en la U |
+| Simulador concurrente de dispositivos AMI (`src/simulador-ami`) | Medidores y macromedidores implementados; la terminal de campo es un cliente aparte de la distribuida (`terminal`) |
+| Análisis del año de mediciones y detección de pérdidas | Monolito (secuencial) y distribuida (Fork/Join), ambos validados 192/192 |
+| Consola de monitoreo en tiempo real | Monolito por polling; distribuida por Observer (IceStorm y callback al dashboard) |
+| Validación experimental comparativa | Guion listo (`docs/DESPLIEGUE_DISTRIBUIDO_ZEROTIER.md`); falta correrla en la U |
 | Informe en PDF | Generado; se actualiza con cada cambio |
 
 ## Descripción del sistema
@@ -41,37 +41,35 @@ El COD de Cali opera una red AMI que recibe telemetría de medidores inteligente
 
 ## Arquitectura
 
-Arquitectura distribuida refinada: Deployment UML 2.5 de **5 nodos de procesamiento** (`docs/diagramas/deployment/Deployment_5_nodos_patrones.png`). Todo el middleware es **ZeroC Ice**; el Broker se implementa como patrón sobre Ice, sin productos externos de mensajería. La explicación nodo por nodo está en `CAMBIOS_DEPLOYMENT_PROYECTO_FINAL.md`.
+Arquitectura distribuida refinada: Deployment UML 2.5 de **5 nodos** (`docs/diagramas/deployment/Deployment proyecto.pdf`, modelo `model/DeploymentProyecto.vpp`). Todo el middleware es **ZeroC Ice 3.7**; el Broker es **IceStorm** bajo IceBox y las colas durables son un servicio propio (`MessageQueue`). Lo implementado y lo que el diagrama aún debe reflejar está en `docs/CAMBIOS_AL_DEPLOYMENT.md`.
 
 ```text
-Smart Meter / Macromedidor / Terminal de campo / Simulador AMI
-        |  Ice tcp :9000 (datagrama R12 con ACK)
+[N1] Borde AMI (SISD)       SimuladorAMI (medidores, macromedidores, terminales)
+        |  Ice TCP 10100  (datagrama R12, ACK tras el fsync)
         v
-[1] Ingesta y mensajería            ReceptorDatagramasAMI, DecodificadorDatagramas, BusEventosAMI (broker)
-        |  Ice tcp :10000
-        v
-[2] Servidor de procesamiento y     ClasificadorEventosRed, CalculadorEstadoRed, GestorCicloAlarmas,
-    supervisión COD (2 réplicas)    PublicadorTiempoReal (Observer), ServicioMapaGeorreferenciado (MVC), ...
-        |  HTTPS + WebSocket seguro            |  Ice tcp :10001
-        v                                      v
-   Estaciones del COD               [3] Analítica anual         CalculadorBalanceEnergetico (Fork/Join),
-                                                                 ServicioAnaliticaPerdidas (sujeto real del Proxy)
-                                               ^  Ice tcp :10001
-[5] Gateway de APIs en DMZ  --------------------+  APIServiciosExternos (Proxy) <- clientes externos HTTPS
-
-[4] Servidor de base de datos (PostgreSQL, JDBC :5432): series de tiempo, histórico particionado por mes y datos del COD
+[N2] Ingesta y mensajería   MessageQueue (colas durables) -> IngestWorker {1..N} -> PersistirDatagramas
+     (MIMD)                  ProcesadorEventos -> IceStorm (IceBox, tópico estados-red)
+        |  Ice TCP 10200                                   |  aviso (oneway)
+        v                                                  v
+[N3] Almacenamiento (MIMD)                      [N5] Servidor de aplicación (MIMD)
+     RepositorioAMI, RepositorioConfig               APIGateway (Proxy), GestorAutenticacion,
+     PostgreSQL (histórico por mes)                  ControladorWeb, NotificadorEstados (Observer)
+        ^  Ice TCP 10200 / JDBC                          |  Ice SSL 10443
+        |                                                v
+[N4] Analítica anual (SIMD)  MotorPerdidas (Fork/Join)   DashboardCOD (MVC) | TerminalCampo | ClienteApiExterno
+     LectorDataSet + columnar <- Ice TCP 10300 --  N5
 ```
 
 | Patrón | Rol en la solución | Dónde |
 |---|---|---|
-| Broker | Desacopla ingesta, procesamiento y supervisión mediante un bus de eventos | `BusEventosAMI` (nodo 1) |
-| Asynchronous Queuing | Absorbe picos de tráfico con colas durables | Colas `telemetria` y `eventos-criticos` |
-| Reliable Messaging | Garantiza la entrega de eventos críticos: store-and-forward, ACK después de guardar, consumidores idempotentes | Borde, ingesta y servidor COD |
-| Producer-Consumer + Thread pool | Productores y consumidores trabajan a su ritmo con un búfer de por medio | Simulador, receptor y consumidores |
-| Observer | Notifica a las consolas suscritas por zona cuando cambia el estado de la red | `PublicadorTiempoReal` → `ConsolaWebCOD` |
-| MVC | Separa vista, control y modelo en la consola del COD | `ConsolaWebCOD`, `ServicioMapaGeorreferenciado`, `GestorTopologiaRed` |
-| Proxy | Protege los servicios internos mediante un gateway en la DMZ | `APIServiciosExternos` → `ServicioAnaliticaPerdidas` |
-| Fork/Join | Reparte el balance anual en hilos dentro del nodo de analítica | `CalculadorBalanceEnergetico` |
+| Broker | Desacopla el procesamiento de los consumidores de estado | IceStorm (N2), tópico `estados-red` |
+| Asynchronous Queuing | Absorbe picos con colas durables en disco | `MessageQueue` (N2): `telemetria`, `eventos-criticos`, `mensajes-muertos` |
+| Reliable Messaging | ACK después del fsync, reintentos, cola de muertos, consumidores idempotentes | `MessageQueue`, `IngestWorker`, `RepositorioAMI` |
+| Competing Consumer + Thread pool | Varios workers toman de la cola a su ritmo, los críticos primero; el simulador es el productor | `IngestWorker`, `SimuladorAMI` |
+| Observer | Avisa a los dashboards suscritos por zona cuando cambia el estado de la red | `ProcesadorEventos` → IceStorm → `NotificadorEstados` → `DashboardCOD` |
+| MVC | Separa vista, control y modelo | `DashboardCOD` / `ControladorWeb` / `ProcesadorEventos` y `RepositorioAMI` |
+| Proxy | Protege (sesión y rol) y cachea frente al sujeto real con la misma interfaz | `APIGateway` → `ControladorWeb` |
+| Fork/Join | Reparte el balance anual en hilos: una tarea por mes y bloque de transformadores | `MotorPerdidas` (N4) |
 
 El **monolito base** resuelve las mismas funciones en un solo proceso y sin ninguno de esos patrones arquitectónicos: es el control experimental. La justificación completa está en la Fase 2 del informe.
 
@@ -118,10 +116,10 @@ El **monolito base** resuelve las mismas funciones en un solo proceso y sin ning
 |---|---|
 | Lenguaje y runtime | Java 21 |
 | Construcción | Gradle 8.12 (un jar ejecutable con dependencias por módulo) |
-| Middleware y mensajería | ZeroC Ice 3.7.10 (contrato en Slice); el Broker es un patrón implementado sobre Ice |
+| Middleware y mensajería | ZeroC Ice 3.7.10 (contrato en Slice); IceStorm como Broker y colas durables propias sobre Ice |
 | Persistencia | PostgreSQL 16 o superior |
 | Lectura del dataset | DuckDB JDBC (Parquet y CSV) y `COPY` de PostgreSQL |
-| Tiempo real | Monolito: HTTP con polling. Distribuida: WebSocket seguro (Observer) |
+| Tiempo real | Monolito: HTTP con polling. Distribuida: callback Ice bidireccional sobre SSL (Observer) |
 | Procesamiento paralelo | ForkJoinPool (solo en la distribuida) |
 
 No se usan productos que no se vieron en clase (Kafka, RabbitMQ, Spark, etc.): las decisiones se expresan como patrones y la tecnología es la misma en las dos implementaciones para que sean comparables.
@@ -178,7 +176,16 @@ java -jar build/libs/simulador-ami-0.1.0-all.jar --config config/simulacion.yaml
 
 ### 6. Arquitectura distribuida
 
-Pendiente. Usará el mismo contrato (`src/contrato/AMI.ice`), el mismo simulador y los puertos del Deployment: Ice `:9000`, `:10000` y `:10001`, PostgreSQL `:5432` y la consola HTTPS/WSS en `:8443` (sin `sudo` no se puede abrir el 443 en la U).
+Mismo contrato (`src/contrato/AMI.ice`) y mismo simulador que el monolito; cambia el destino (puerto 10100). Pruebas, certificados, arranque de los nodos, balance, experimentos y despliegue en las PC de la U por ZeroTier: `docs/DESPLIEGUE_DISTRIBUIDO_ZEROTIER.md` y `src/arquitectura-distribuida/README.md`.
+
+```bash
+cd src/arquitectura-distribuida
+scripts/generar-certificados.sh && scripts/postgres-usuario.sh iniciar
+scripts/importar.sh --origen ../../data/raw/muestra_ami/anual_16_transformadores --reemplazar
+scripts/iniciar-todo.sh                          # IceStorm + nodos 3, 2, 4 y 5
+java -jar ../simulador-ami/build/libs/simulador-ami-0.1.0-all.jar --config ../simulador-ami/config/simulacion.yaml --target distributed --modo rafaga --tasa 1000 --duracion 60
+java -jar build/libs/arquitectura-distribuida-0.1.0-all.jar dashboard --config config/arquitectura.yaml   # http://127.0.0.1:8081
+```
 
 ## Contrato del datagrama R12
 
