@@ -162,7 +162,7 @@ Si un puerto no conecta, hay firewall en la U y no se abre sin `sudo`: correr es
 ### 7.1 Pruebas unitarias (PORTATIL)
 
 ```bash
-cd src && gradle test        # 68 pruebas: monolito, simulador y distribuida
+cd src && gradle test        # 72 pruebas: monolito, simulador y distribuida
 ```
 
 La distribuida cubre: cola durable (confirmar, recuperación tras reinicio, cola de muertos, plazo vencido), Fork/Join frente a resultado esperado y sin cambio con distinto paralelismo, almacén columnar idéntico al origen y rechazo de archivos truncados, autenticación y zonas, excepciones tipadas a través de Ice, nombres de evento de la terminal, acumulador de balance, validador contra la referencia, mapeo de eventos y lector de CSV.
@@ -224,6 +224,17 @@ scripts/detener.sh; sleep 4; scripts/iniciar.sh                              # m
 ```
 
 En el portátil, con `kill -9` al nodo 2 en tres cargas, no se perdió ningún datagrama confirmado y llegaron todos los críticos (`docs/RENDIMIENTO.md`). Los normales enviados mientras el nodo está abajo no se confirman porque el simulador no los reintenta. El nodo 2 reencola al arrancar lo que estaba en el diario sin confirmar.
+
+#### Críticos pendientes del emisor
+
+El simulador guarda cada crítico en `datos/emisor/criticos-<destino>.log` (dentro de la carpeta `simulador-ami`) antes de enviarlo. Si el servidor está caído más de lo que duran los reintentos, o el simulador muere, se recuperan al volver a arrancarlo o con:
+
+```bash
+java -jar build/libs/simulador-ami-*-all.jar --config config/simulacion.yaml --target distributed \
+  --endpoint "IRecepcionDatagramas:tcp -h <IP_ZT_Ux> -p 10100" --reenviar     # sale con código 1 si algo sigue pendiente
+```
+
+Demostración: con una ráfaga en curso, detener el servidor, matar el simulador, volver a levantar el servidor y ejecutar `--reenviar`. Antes de una tanda de experimentos, comprobar que no queden pendientes: se reenviarían al empezar (no cuentan en las métricas de la corrida, pero sí llegan a la base). `--sin-persistencia` la desactiva; usar la misma opción contra los dos sistemas.
 
 ### 7.6 Dashboard, terminal y tercero
 

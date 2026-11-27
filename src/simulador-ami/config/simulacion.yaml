@@ -51,6 +51,12 @@ fiabilidad:
   reintentos_criticos: 5
   espera_inicial_ms: 200
   espera_maxima_ms: 5000
+  # PersistirDatagramasEmisor: los criticos se guardan en disco antes de enviarlos y, si quedan sin ACK, se reenvian
+  # al volver a arrancar o con --reenviar. Un diario por destino. La carpeta debe estar en disco, no en tmpfs.
+  persistir_criticos: true
+  directorio_emisor: datos/emisor
+  # Rechazos antes de apartar un datagrama a <diario>.rechazados.
+  max_rechazos: 3
 
 ice:
   Ice.MessageSizeMax: 10240

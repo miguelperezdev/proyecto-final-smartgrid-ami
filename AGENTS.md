@@ -699,7 +699,7 @@ Se corrigen en la fase F8, pero cualquier agente debe conocerlas para no constru
 | P6 | Si hay una segunda PC en la U para correr el simulador | Preguntar al profesor | Calidad de las mediciones de F7 |
 | P7 | Si el broker de la distribuida usa IceStorm o un `BusEventosAMI` propio sobre Ice | **Resuelto:** el PDF pone IceStorm bajo IceBox en el nodo 2, así que el broker es IceStorm real (avisos de estado, sin garantía de entrega) y la durabilidad la da un servicio propio `MessageQueue` con diario en disco y fsync | — |
 | P9 | Si IceStorm (C++) existe en las PC de la U | `scripts/diagnostico-u.sh` muestra si hay `icebox`. Sin `sudo`: correr IceStorm en el portátil por ZeroTier o aceptar el modo degradado (resincronización cada `refresco_estado_s`). Ver `docs/DESPLIEGUE_DISTRIBUIDO_ZEROTIER.md` | F9 en la U |
-| P10 | `PersistirDatagramasEmisor` (nodo 1 del PDF) | No está en el simulador: se mantiene idéntico para los dos destinos y reintenta los críticos con espera exponencial. Decidir si se deja marcado en el diagrama o se implementa (`docs/CAMBIOS_AL_DEPLOYMENT.md`, punto 12) | Fidelidad al diagrama |
+| P10 | `PersistirDatagramasEmisor` (nodo 1 del PDF) | **Resuelto: implementado** en el simulador solo para los críticos (`fiabilidad.persistir_criticos`), un diario por destino, reenvío al arrancar o con `--reenviar`; igual para los dos destinos. Probado en ambos con `kill -9` al servidor y al simulador: 16 de 16 pendientes recuperados | — |
 | P8 | Volumen del análisis anual en la U | **Medido: la muestra anual ocupa 11 GB** en `lectura_historica` (sin índices). Verificar el espacio libre en la U con el diagnóstico | F7 con la muestra anual |
 
 ## D11. Riesgos
@@ -738,7 +738,7 @@ Rama `feat/monolito-base`. Todo se probó en el portátil (16 núcleos, 15 GB de
 | F6. Consola por polling | Hecha | `GET /api/zonas`, `/api/estado`, `/api/alarmas`, `/api/balance`, `/api/metricas`; ciclo de alarmas por `POST` |
 | F7. Despliegue en la U | Scripts listos (`desplegar.sh`, `iniciar.sh`, `detener.sh`, `importar.sh`, `postgres-usuario.sh`, `diagnostico-u.sh`); falta ejecutarlos en la U | — |
 | F8. Documentación | Hecha: I1 a I9 corregidas | `README.md`, `src/README.md`, READMEs y YAML de los módulos |
-| F9. Distribuida | Hecha en el portátil (D14); falta la U | `src/arquitectura-distribuida`, 68 pruebas entre los tres módulos |
+| F9. Distribuida | Hecha en el portátil (D14); falta la U | `src/arquitectura-distribuida`, 72 pruebas entre los tres módulos |
 
 ### Resultados medidos en el portátil (referencia, no son los del informe)
 
@@ -774,7 +774,7 @@ Los resultados del informe deben salir de la U, con las dos implementaciones en 
 1. Correr `scripts/diagnostico-u.sh` en la U y resolver P1, P2, P6 y P9.
 2. `scripts/desplegar.sh` de cada módulo, levantar PostgreSQL, importar enero y la muestra anual, y repetir allá la tabla de resultados de las dos implementaciones.
 3. Correr `src/arquitectura-distribuida/scripts/correr-experimento.sh` contra cada implementación (3 repeticiones, mismas condiciones).
-4. Corregir el Deployment según `docs/CAMBIOS_AL_DEPLOYMENT.md` y decidir P10.
+4. Corregir el Deployment según `docs/CAMBIOS_AL_DEPLOYMENT.md`.
 
 ---
 

@@ -29,6 +29,22 @@ public final class MetricasSimulador implements AutoCloseable {
     public final LongAdder criticosEnviados = new LongAdder();
     public final LongAdder criticosConfirmados = new LongAdder();
 
+    /** Pendientes de corridas anteriores confirmados al arrancar, y los que quedan sin ACK al terminar. */
+    public volatile int reenviados;
+    public volatile int pendientesEmisor;
+    public volatile boolean persistenciaEmisor;
+    private final java.util.List<Long> persistenciaUs = new java.util.ArrayList<>();
+
+    /** Tiempo de un guardado en el emisor (solo lotes con eventos criticos). */
+    public synchronized void persistencia(long micros) {
+        persistenciaUs.add(micros);
+    }
+
+    public synchronized long[] tiemposPersistencia() {
+        long[] v = persistenciaUs.stream().mapToLong(Long::longValue).sorted().toArray();
+        return v.length == 0 ? new long[] {0, 0} : new long[] {percentil(v, 0.50), v[v.length - 1]};
+    }
+
     private long[] latenciasUs = new long[1 << 16];
     private int cantidad;
     private final BufferedWriter crudo;
@@ -108,10 +124,28 @@ public final class MetricasSimulador implements AutoCloseable {
         fila.put("p95_us", p.get("p95"));
         fila.put("p99_us", p.get("p99"));
         fila.put("max_us", p.get("max"));
+        long[] persistir = tiemposPersistencia();
+        fila.put("persistencia_emisor", persistenciaEmisor);
+        fila.put("persistir_p50_us", persistir[0]);
+        fila.put("persistir_max_us", persistir[1]);
+        fila.put("reenviados", reenviados);
+        fila.put("criticos_pendientes_emisor", pendientesEmisor);
+        String cabecera = String.join(",", fila.keySet());
+        if (!nuevo) {
+            // Un resumen con otras columnas se aparta para no mezclar filas que no corresponden a la cabecera.
+            String anterior;
+            try (var lineas = Files.lines(archivo, StandardCharsets.UTF_8)) {
+                anterior = lineas.findFirst().orElse("");
+            }
+            if (!anterior.equals(cabecera)) {
+                Files.move(archivo, directorio.resolve("simulador-resumen-anterior-" + sello + ".csv"));
+                nuevo = true;
+            }
+        }
         try (BufferedWriter w = Files.newBufferedWriter(archivo, StandardCharsets.UTF_8, StandardOpenOption.CREATE,
                 StandardOpenOption.APPEND)) {
             if (nuevo) {
-                w.write(String.join(",", fila.keySet()) + "\n");
+                w.write(cabecera + "\n");
             }
             w.write(String.join(",", fila.values().stream().map(String::valueOf).toList()) + "\n");
         }

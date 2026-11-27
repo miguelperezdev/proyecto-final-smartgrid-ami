@@ -7,7 +7,9 @@ import co.edu.icesi.ami.contrato.ResultadoAck;
 import co.edu.icesi.ami.simulador.config.ConfiguracionSimulador.Evento;
 import co.edu.icesi.ami.simulador.dispositivos.DispositivoSimulado;
 import co.edu.icesi.ami.simulador.eventos.SelectorEventos;
+import co.edu.icesi.ami.simulador.fiabilidad.IPersistEmisor;
 import co.edu.icesi.ami.simulador.metricas.MetricasSimulador;
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
@@ -21,8 +23,9 @@ import java.util.concurrent.locks.LockSupport;
  * envian a la tasa objetivo. Si el destino no da abasto, los hilos envian lo mas rapido que pueden y la tasa
  * real queda por debajo de la objetivo: eso es lo que se mide.
  *
- * Reliable Messaging del lado del emisor: los eventos criticos se reintentan con espera exponencial hasta recibir
- * ACK; los normales se envian una sola vez y, si no hay ACK, cuentan como perdidos.
+ * Reliable Messaging del lado del emisor: los eventos criticos se guardan en disco (IPersistEmisor) antes de
+ * enviarlos y se reintentan con espera exponencial hasta recibir ACK; si se agotan los reintentos o el proceso cae,
+ * quedan pendientes y se reenvian despues. Los normales se envian una sola vez y, si no hay ACK, cuentan como perdidos.
  */
 public final class GeneradorCarga {
 
@@ -35,9 +38,12 @@ public final class GeneradorCarga {
     private final SelectorEventos selector;
     private final MetricasSimulador metricas;
     private final Parametros p;
+    /** null = persistencia en el emisor desactivada. */
+    private final IPersistEmisor diario;
 
     public GeneradorCarga(IRecepcionDatagramasPrx destino, List<DispositivoSimulado> dispositivos,
-            SelectorEventos selector, MetricasSimulador metricas, Parametros p) {
+            SelectorEventos selector, MetricasSimulador metricas, Parametros p, IPersistEmisor diario) {
+        this.diario = diario;
         this.destino = destino;
         this.dispositivos = dispositivos;
         this.selector = selector;
@@ -111,6 +117,8 @@ public final class GeneradorCarga {
                 metricas.criticosEnviados.increment();
             }
         }
+        // Antes de enviar: los criticos quedan en disco. Su tiempo se mide aparte de la latencia de la llamada.
+        persistir(lote);
         long inicioMs = System.currentTimeMillis();
         long t0 = System.nanoTime();
         Ack[] acks;
@@ -154,7 +162,74 @@ public final class GeneradorCarga {
         metricas.perdidos.increment();
     }
 
+    private void persistir(Datagrama[] lote) {
+        if (diario == null) {
+            return;
+        }
+        List<Datagrama> criticos = new ArrayList<>(0);
+        for (Datagrama d : lote) {
+            if (esCritico(d)) {
+                criticos.add(d);
+            }
+        }
+        if (criticos.isEmpty()) {
+            return;
+        }
+        long t0 = System.nanoTime();
+        try {
+            diario.guardar(criticos);
+            metricas.persistencia((System.nanoTime() - t0) / 1000);
+        } catch (IOException e) {
+            // Un disco lleno no puede impedir que la alarma salga: se envia sin la proteccion.
+            System.err.println("No se pudo guardar en el emisor, se envia igual: " + e.getMessage());
+        }
+    }
+
+    private void anotar(Datagrama d, Ack ack) {
+        if (diario == null || !esCritico(d)) {
+            return;
+        }
+        try {
+            if (ack.resultado == ResultadoAck.Rechazado) {
+                diario.rechazar(d, ack.detalle);
+            } else {
+                diario.confirmar(d);
+            }
+        } catch (IOException e) {
+            System.err.println("No se pudo anotar el ACK en el emisor (se reenviara): " + e.getMessage());
+        }
+    }
+
+    /**
+     * Reenvia lo que quedo sin ACK en corridas anteriores. No entra en las metricas de la corrida (tiene sus propios
+     * contadores). Se detiene en el primer fallo de comunicacion: lo que falta sigue pendiente.
+     * Devuelve cuantos quedaron confirmados.
+     */
+    public static int reenviarPendientes(IRecepcionDatagramasPrx destino, IPersistEmisor diario) throws IOException {
+        int confirmados = 0;
+        for (Datagrama d : diario.pendientes()) {
+            Ack ack;
+            try {
+                ack = destino.enviar(d);
+            } catch (com.zeroc.Ice.LocalException e) {
+                System.err.println("Reenvio interrumpido (" + nombre(e) + "); el resto sigue pendiente");
+                break;
+            }
+            if (ack.resultado == ResultadoAck.Rechazado) {
+                if (diario.rechazar(d, ack.detalle)) {
+                    System.err.println("Apartado tras varios rechazos: " + d.meterId + " " + d.timestampMs + " ("
+                            + ack.detalle + ")");
+                }
+            } else {
+                diario.confirmar(d);
+                confirmados++;
+            }
+        }
+        return confirmados;
+    }
+
     private void contar(Datagrama d, Ack ack) {
+        anotar(d, ack);
         if (ack.resultado == ResultadoAck.Aceptado) {
             metricas.aceptados.increment();
         } else if (ack.resultado == ResultadoAck.Duplicado) {

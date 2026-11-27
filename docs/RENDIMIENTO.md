@@ -83,6 +83,19 @@ Fiabilidad tras el cambio 3, con `kill -9` al nodo 2 en plena carga:
 
 Los 6 de más a 20.000/s son datagramas guardados cuyo ACK no llegó al emisor. `kill -9` prueba la caída del proceso, **no un corte de energía**. Los datagramas normales enviados mientras el nodo está abajo se pierden porque el simulador no los reintenta.
 
+## 3b. Costo de la persistencia en el emisor
+
+Distribuida, dos rondas con y sin `PersistirDatagramasEmisor`, 12 s cada una.
+
+| Carga | Throughput y latencia del ACK | Tiempo añadido a cada crítico antes de enviarlo (p50) |
+|---|---|---|
+| 2.000/s | Sin diferencia fuera de la variación entre rondas (p50 425 a 474 us) | 0,88 a 0,91 ms |
+| Máximo, un datagrama por llamada | Sin diferencia apreciable (33.600 a 35.200/s) | 0,65 ms |
+
+La latencia del ACK no incluye ese tiempo. Las cifras de las secciones 2 y 3 se midieron antes de añadir este componente; el envío de los datagramas normales no cambió.
+
+Recuperación, igual en el monolito y la distribuida: con `kill -9` al servidor y luego al simulador, el emisor tenía 53 críticos guardados, 16 sin ACK y sin estar en la base; `--reenviar` entregó los 16, quedaron 53 de 53 en la base y 53 alarmas.
+
 ## 4. Cómo repetirlo
 
 ```bash

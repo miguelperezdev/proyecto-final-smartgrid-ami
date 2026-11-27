@@ -24,7 +24,7 @@ Prioridad: **A** = el diagrama queda incompleto o equivocado sin el cambio (afec
 
 | # | Prioridad | Diagrama | Implementación | Qué decidir y corregir |
 |---|---|---|---|---|
-| 12 | A | `PersistirDatagramasEmisor` (`IPersistEmisor`) en N1: el emisor persiste en disco los datagramas antes de enviarlos | **No implementado.** El simulador (el mismo módulo para el monolito y la distribuida, para que el tráfico sea idéntico) reintenta los críticos con espera exponencial pero no guarda en disco | Opción 1 (recomendada): dejar el componente en el diagrama y marcarlo como "no implementado en el simulador; el reintento exponencial de críticos cubre la fiabilidad del emisor". Opción 2: implementarlo en el simulador (diario local de críticos); cambia el simulador y habría que correr de nuevo el monolito para que las condiciones sean iguales |
+| 12 | B | `PersistirDatagramasEmisor` (`IPersistEmisor`) en N1: el emisor persiste en disco los datagramas antes de enviarlos | **Implementado para los eventos críticos** (`LAST_GASP`, `TAMPER`), en el simulador que comparten el monolito y la distribuida. Los guarda con `fsync` antes de enviarlos, los marca con el ACK y reenvía lo pendiente al arrancar o con `--reenviar`. Los normales no se persisten | La relación `SimuladorAMI` → `IpersistEmisor` ya coincide. Agregar el `<<artifact>> criticos-<destino>.log` en N1 y la nota "solo eventos críticos" |
 | 13 | B | `LectorDataSet`, `IDataReader` y `LectorDataset.jar` dentro de N4 | **Coincide.** `IDataReader` es una interfaz en proceso. Lo único no dibujado es que `LectorDataSet` lee PostgreSQL por JDBC (una partición mensual por tarea del Fork/Join) y no por Ice, porque llevar decenas de GB por `ITimeSeriesStore` anularía el paralelismo | Agregar la dependencia `JDBC 5432` desde `LectorDataSet` hacia el PostgreSQL del punto 1. Si PostgreSQL está en N3, ese enlace cruza la red; en el despliegue se recomienda que N4 corra en la misma PC |
 | 14 | A | Puerto de la ingesta | Monolito en 9000; distribuida en **10100** | Sin cambio en la distribuida (el PDF ya dice 10100). El simulador apunta a un puerto u otro con `--endpoint`. Quitar cualquier mención a 9000/10000/10001 de los documentos viejos (ver sección 4) |
 | 15 | B | `IEventChannel` e `IStateObserver` entre N2 y N5 | `IEventChannel` es el **tópico `estados-red` de IceStorm**; el publicador (`ProcesadorEventos`) usa el proxy de publicación y el suscriptor es `NotificadorEstados`. `IStateObserver` lo implementan `NotificadorEstados` y cada dashboard | Rotular la relación N2 → IceStorm → N5 como "tópico estados-red (oneway)" |
@@ -80,7 +80,7 @@ Cifras y justificación: `docs/RENDIMIENTO.md`.
 - [ ] N3: entorno PostgreSQL, artefactos y enlace JDBC; enlace JDBC desde `LectorDataSet` (1 y 13).
 - [ ] Puertos de IceStorm (10101, 10102; nota 10199) y puerto 10400 en N5 (2 y 3).
 - [ ] Callback `IStateObserver` del dashboard sobre la conexión SSL y página local 8081 (5 y 6).
-- [ ] Decisión sobre `PersistirDatagramasEmisor` y nota en el diagrama (12).
+- [ ] N1: artefacto del diario del emisor y nota "solo eventos críticos" (12).
 - [ ] Artefactos de colas, certificados y `arquitectura.yaml`; nota del jar único (7, 8, 10, 26).
 - [ ] Notas de `IRecepcionDatagramas` y multiplicidad (25 y 27).
 - [ ] N4: componente `AlmacenColumnar` y su artefacto; notas de Fork/Join y del worker de críticos (28 a 30).
