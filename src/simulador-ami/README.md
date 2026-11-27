@@ -95,6 +95,7 @@ Definiciones:
 |---|---|---|
 | `nominal` | 144 dispositivos a su ritmo (144 datagramas/s), 60 s | Latencia, throughput, success rate |
 | `rafaga` | 100, 500, 1.000 y 5.000 datagramas/s pedidos, 60 s cada una | Throughput real contra la tasa pedida, p95 y p99 |
+| `concurrencia` | Ráfaga de 5.000/s con 8, 32 y 64 hilos del simulador, 60 s cada una | Si la implementación aprovecha más emisores simultáneos (throughput y p95 por número de hilos) |
 | `criticos` | Ráfaga de 500/s con 50 `LastGasp` y 50 `Tamper` forzados | Críticos confirmados de los enviados |
 | `fallo` | Ráfaga de 500/s; el destino se detiene a los 20 s y se levanta 10 s después | Datagramas perdidos y recuperación |
 | `balance` | Análisis anual de la muestra de 16 transformadores | Duración (medida por el script, igual para ambas), CPU de la máquina |
@@ -117,9 +118,10 @@ Reglas del protocolo:
 - Antes de cada corrida el script espera (hasta 10 min) a que la carga de 1 minuto baje de 1,5 (`AMI_EXP_CARGA_MAX`) y anota la carga antes y después en `corridas.csv`. Las corridas que no lograron empezar en calma quedan marcadas `carga_alta`, y el análisis las avisa.
 - Cada corrida tiene su carpeta con los CSV del simulador, `simulador.log` y `vmstat.log` (CPU de la máquina cada segundo). `condiciones.txt` guarda host, núcleos, memoria y parámetros.
 - En `rafaga`, el simulador espera el ACK antes de enviar más: si el destino no da abasto, la tasa real baja y el success rate puede seguir en 1,0. La saturación se lee en el throughput real frente al pedido y en la latencia, no en el success rate.
+- En `concurrencia`, cada hilo tiene a lo sumo un datagrama en vuelo, así que los hilos fijan la concurrencia real. Con 8 el disco mecánico de la U limita a las dos implementaciones por igual; con 32 y 64 se ve cuál aprovecha la concurrencia (la cola durable confirma en grupo, el monolito atiende de a uno).
 - En `fallo`, con el destino caído cada envío falla de inmediato y cuenta como perdido; los críticos se reintentan. Se reporta junto con la curva de confirmados por segundo (`fallo-inducido.png`).
 
-`analizar_experimentos.py` produce `resumen-ingesta.md/.csv`, `resumen-balance.md/.csv` (media ± desviación de las repeticiones), `corridas-detalle.csv` (una fila por corrida, para rastrear cada cifra) y las gráficas `throughput-vs-tasa.png`, `latencia-vs-tasa.png`, `balance-anual.png` y `fallo-inducido.png`.
+`analizar_experimentos.py` produce `resumen-ingesta.md/.csv`, `resumen-balance.md/.csv` (media ± desviación de las repeticiones), `corridas-detalle.csv` (una fila por corrida, para rastrear cada cifra) y las gráficas `throughput-vs-tasa.png`, `latencia-vs-tasa.png`, `concurrencia.png`, `balance-anual.png` y `fallo-inducido.png`.
 
 ## Estructura
 

@@ -97,6 +97,12 @@ def tabla_md(df: pd.DataFrame) -> str:
 
 # ------------------------------------------------------------------ tablas
 
+def hilos_de(parametro) -> float:
+    """'32hilos' -> 32; cualquier otro parametro -> 0."""
+    texto = str(parametro)
+    return float(texto[:-5]) if texto.endswith("hilos") and texto[:-5].isdigit() else 0.0
+
+
 def resumir_ingesta(det: pd.DataFrame) -> pd.DataFrame:
     ing = det[det["escenario"] != "balance"].copy()
     if ing.empty:
@@ -104,7 +110,7 @@ def resumir_ingesta(det: pd.DataFrame) -> pd.DataFrame:
     for p in ["p50", "p95", "p99"]:
         ing[f"{p}_ms"] = ing[f"{p}_us"] / 1000
     filas = []
-    orden = {"nominal": 0, "rafaga": 1, "criticos": 2, "fallo": 3}
+    orden = {"nominal": 0, "rafaga": 1, "concurrencia": 2, "criticos": 3, "fallo": 4}
     for (target, esc, par), g in ing.groupby(["target", "escenario", "parametro"], sort=False):
         filas.append({
             "Implementación": ESTILO.get(target, {}).get("nombre", target),
@@ -121,7 +127,7 @@ def resumir_ingesta(det: pd.DataFrame) -> pd.DataFrame:
             "Críticos confirmados": f"{int(g['criticos_confirmados'].sum())} de {int(g['criticos_enviados'].sum())}",
             "CPU prom. (%)": media_sd(g.get("cpu_prom_pct", pd.Series(dtype=float))),
             "Carga antes": media_sd(g["carga_antes"], 2),
-            "_orden": (target, orden.get(esc, 9), g["tasa_objetivo_dps"].mean()),
+            "_orden": (target, orden.get(esc, 9), g["tasa_objetivo_dps"].mean(), hilos_de(par)),
         })
     return pd.DataFrame(filas).sort_values("_orden").drop(columns="_orden")
 
@@ -233,7 +239,40 @@ def grafica_latencia(det: pd.DataFrame, salida: Path) -> None:
     plt.close(fig)
 
 
+def grafica_concurrencia(det: pd.DataFrame, salida: Path) -> None:
+    """Rafaga de 5.000/s con 8, 32 y 64 hilos del simulador: throughput y p95 por numero de hilos."""
+    con = det[det["escenario"] == "concurrencia"].copy()
+    if con.empty:
+        return
+    con["hilos"] = con["parametro"].map(hilos_de)
+    con["p95_ms"] = con["p95_us"] / 1000
+    fig, ejes = plt.subplots(1, 2, figsize=(12, 4.5), dpi=200)
+    for ax, (col, titulo, ylabel) in zip(ejes, [
+            ("throughput_dps", "Throughput", "Datagramas confirmados por segundo"),
+            ("p95_ms", "Latencia p95", "Milisegundos")]):
+        series = {t: g.groupby("hilos")[col].agg(["mean", "std"]).fillna(0).sort_index()
+                  for t, g in con.groupby("target", sort=False)}
+        dibujar_series(ax, series)
+        hilos = sorted(con["hilos"].unique())
+        ax.set_xscale("log", base=2)
+        ax.set_xticks(hilos)
+        ax.xaxis.set_major_formatter(FuncFormatter(lambda v, _: numero(v)))
+        ax.xaxis.set_minor_formatter(NullFormatter())
+        ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _: numero(v)))
+        ax.set_ylim(bottom=0)
+        ax.margins(x=0.12)
+        ejes_limpios(ax, titulo, "Hilos del simulador (datagramas en vuelo)", ylabel)
+    ejes[0].legend(frameon=False, loc="upper left")
+    fig.suptitle("Concurrencia: ráfaga de 5.000/s pedidos con más emisores simultáneos", x=0.01, ha="left",
+                 fontsize=13, color=TEXTO)
+    fig.tight_layout()
+    fig.savefig(salida / "concurrencia.png")
+    plt.close(fig)
+
+
 def grafica_balance(det: pd.DataFrame, salida: Path) -> None:
+    if "balance_s" not in det:
+        return
     bal = det[det["escenario"] == "balance"].dropna(subset=["balance_s"])
     if bal.empty:
         return
@@ -297,16 +336,24 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("carpetas", nargs="+", type=Path)
     ap.add_argument("--salida", type=Path, default=Path("analisis-experimentos"))
+    ap.add_argument("--carga-fin-max", type=float, default=3.0,
+                    help="carga al terminar a partir de la cual una corrida se excluye (por defecto 3)")
     args = ap.parse_args()
 
     det = pd.concat([leer_corridas(c) for c in args.carpetas], ignore_index=True)
     args.salida.mkdir(parents=True, exist_ok=True)
     det.to_csv(args.salida / "corridas-detalle.csv", index=False)
 
-    contaminadas = det[det["nota"].fillna("").str.contains("carga_alta") | (det["estado"] != "ok")]
-    if not contaminadas.empty:
-        print(f"AVISO: {len(contaminadas)} corridas con carga alta o error: "
-              f"{', '.join(contaminadas['corrida'])}. Revise si se repiten.", file=sys.stderr)
+    # Corridas que no se usan en tablas ni graficas: error, carga alta al empezar (nota del script) o carga alta
+    # al terminar (otro usuario empezo a cargar la maquina en plena corrida). Quedan listadas en excluidas.csv.
+    contaminada = (det["nota"].fillna("").str.contains("carga_alta") | (det["estado"] != "ok")
+                   | (det["carga_despues"] >= args.carga_fin_max))
+    excluidas = det[contaminada]
+    excluidas.to_csv(args.salida / "excluidas.csv", index=False)
+    if not excluidas.empty:
+        print(f"AVISO: se excluyen {len(excluidas)} corridas con error o carga alta: "
+              f"{', '.join(excluidas['corrida'])}. Repitalas con la maquina en calma.", file=sys.stderr)
+    det = det[~contaminada]
 
     ingesta = resumir_ingesta(det)
     balance = resumir_balance(det)
@@ -318,6 +365,7 @@ def main() -> int:
 
     grafica_throughput(det, args.salida)
     grafica_latencia(det, args.salida)
+    grafica_concurrencia(det, args.salida)
     grafica_balance(det, args.salida)
     grafica_fallo(det, args.salida)
     print(f"Tablas y graficas en {args.salida}")

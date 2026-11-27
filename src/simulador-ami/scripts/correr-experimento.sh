@@ -10,7 +10,8 @@
 #   AMI_EXP_INICIAR=... AMI_EXP_DETENER=... AMI_EXP_BALANCE=... \
 #     scripts/correr-experimento.sh --target distributed --endpoint "IRecepcionDatagramas:tcp -h localhost -p 10100"
 #
-# Escenarios: nominal, rafaga (100, 500, 1000 y 5000 datagramas/s), criticos, fallo, balance.
+# Escenarios: nominal, rafaga (100, 500, 1000 y 5000 datagramas/s), concurrencia (rafaga de 5000/s con 8, 32 y 64
+# hilos del simulador), criticos, fallo, balance.
 # Salida: $AMI_HOME/experimentos/<fecha>-<target>/ con corridas.csv y una carpeta por corrida.
 # Despues, en el portatil: python analizar_experimentos.py <carpeta> [<carpeta> ...]
 #
@@ -19,6 +20,7 @@
 #   AMI_JAVA            java para el simulador (por defecto el JDK portatil o el del sistema)
 #   AMI_TOPOLOGIA       carpeta de la muestra (por defecto $AMI_HOME/salida/anual_16_transformadores)
 #   AMI_EXP_CARGA_MAX   carga de 1 minuto maxima para empezar una corrida (por defecto 1.5)
+#   AMI_EXP_CARGA_FIN_MAX  carga al terminar por encima de la cual la corrida se marca carga_alta_durante (por defecto 3)
 #   AMI_EXP_INICIAR, AMI_EXP_DETENER, AMI_EXP_BALANCE
 #                       comandos de control del destino. Para el monolito tienen valores por defecto.
 set -euo pipefail
@@ -28,7 +30,7 @@ AMI_HOME="${AMI_HOME:-$HOME/ami_miguel}"
 [[ -f "$AMI_HOME/entorno.sh" ]] && source "$AMI_HOME/entorno.sh"
 
 # ---------------------------------------------------------------- opciones
-TARGET=""; ENDPOINT=""; ESCENARIOS="nominal,rafaga,criticos,fallo,balance"; REPETICIONES=3; RAPIDO=0
+TARGET=""; ENDPOINT=""; ESCENARIOS="nominal,rafaga,concurrencia,criticos,fallo,balance"; REPETICIONES=3; RAPIDO=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --target)       TARGET="$2"; shift 2 ;;
@@ -41,11 +43,12 @@ while [[ $# -gt 0 ]]; do
 done
 [[ "$TARGET" == monolith || "$TARGET" == distributed ]] || { echo "Falta --target monolith|distributed" >&2; exit 2; }
 
-DURACION=60; RAFAGAS="100 500 1000 5000"; CORTE_INICIO_S=20; CORTE_DURACION_S=10
+DURACION=60; RAFAGAS="100 500 1000 5000"; HILOS="8 32 64"; CORTE_INICIO_S=20; CORTE_DURACION_S=10
 if [[ $RAPIDO -eq 1 ]]; then
-  DURACION=10; RAFAGAS="100 1000"; REPETICIONES=1; CORTE_INICIO_S=3; CORTE_DURACION_S=3
+  DURACION=10; RAFAGAS="100 1000"; HILOS="8 32"; REPETICIONES=1; CORTE_INICIO_S=3; CORTE_DURACION_S=3
 fi
 CARGA_MAX="${AMI_EXP_CARGA_MAX:-1.5}"
+CARGA_FIN_MAX="${AMI_EXP_CARGA_FIN_MAX:-3}"
 TOPOLOGIA="${AMI_TOPOLOGIA:-$AMI_HOME/salida/anual_16_transformadores}"
 if [[ -n "${AMI_JAVA:-}" ]]; then JAVA="$AMI_JAVA"
 elif [[ -x "$AMI_HOME/tools/jdk/bin/java" ]]; then JAVA="$AMI_HOME/tools/jdk/bin/java"
@@ -81,6 +84,9 @@ esperar_calma() {
   return 1
 }
 
+# Otro usuario puede empezar a cargar la maquina en plena corrida: se detecta por la carga al terminar.
+carga_subio() { awk -v c="$1" -v m="$CARGA_FIN_MAX" 'BEGIN { exit !(c >= m) }'; }
+
 destino_vivo() {
   local host puerto
   host="$(sed -E 's/.*-h ([^ ]+).*/\1/' <<< "$ENDPOINT_EFECTIVO")"
@@ -115,6 +121,7 @@ corrida() {
   fi
   kill "$vm" 2>/dev/null || true
   t1="$(date +%s)"; despues="$(carga)"
+  carga_subio "$despues" && nota="${nota:+$nota;}carga_alta_durante"
   marca "  $(grep -E 'throughput' "$dir/simulador.log" | sed 's/^\[[0-9:]*\] //' || echo 'sin resumen: ver simulador.log')"
   echo "$id,$TARGET,$esc,$par,$rep,$t0,$t1,$((t1 - t0)),$antes,$despues,$estado,$nota" >> "$CORRIDAS"
   sleep 5
@@ -133,6 +140,16 @@ rafaga() {
   for tasa in $RAFAGAS; do
     for r in $(seq 1 "$REPETICIONES"); do
       corrida rafaga "${tasa}dps" "$r" -- --modo rafaga --tasa "$tasa" --duracion "$DURACION"
+    done
+  done
+}
+
+# Cada hilo del simulador espera su ACK antes de enviar el siguiente: los hilos fijan cuantos datagramas hay en
+# vuelo. Con pocos, el disco limita a las dos implementaciones por igual; con mas se ve quien aprovecha la concurrencia.
+concurrencia() {
+  for h in $HILOS; do
+    for r in $(seq 1 "$REPETICIONES"); do
+      corrida concurrencia "${h}hilos" "$r" -- --modo rafaga --tasa 5000 --duracion "$DURACION" --hilos "$h"
     done
   done
 }
@@ -179,6 +196,7 @@ balance() {
     ms1="$(date +%s%3N)"
     kill "$vm" 2>/dev/null || true
     t1="$(date +%s)"; despues="$(carga)"
+    carga_subio "$despues" && nota="${nota:+$nota;}carga_alta_durante"
     echo "$((ms1 - ms0))" > "$dir/duracion_ms.txt"
     marca "  balance en $(( (ms1 - ms0) / 1000 )) s ($estado)"
     echo "balance-anual-r$r,$TARGET,balance,anual,$r,$t0,$t1,$((t1 - t0)),$antes,$despues,$estado,$nota" >> "$CORRIDAS"
@@ -189,8 +207,8 @@ balance() {
 # ---------------------------------------------------------------- ejecucion
 {
   echo "target=$TARGET"; echo "endpoint=$ENDPOINT_EFECTIVO"; echo "escenarios=$ESCENARIOS"
-  echo "repeticiones=$REPETICIONES"; echo "duracion_s=$DURACION"; echo "rafagas=$RAFAGAS"
-  echo "topologia=$TOPOLOGIA"; echo "carga_max=$CARGA_MAX"; echo "host=$(hostname)"; echo "nucleos=$(nproc)"
+  echo "repeticiones=$REPETICIONES"; echo "duracion_s=$DURACION"; echo "rafagas=$RAFAGAS"; echo "hilos=$HILOS"
+  echo "topologia=$TOPOLOGIA"; echo "carga_max=$CARGA_MAX"; echo "carga_fin_max=$CARGA_FIN_MAX"; echo "host=$(hostname)"; echo "nucleos=$(nproc)"
   echo "memoria=$(free -g | awk '/Mem:/ {print $2 " GB"}')"; echo "inicio=$(date -Iseconds)"
 } > "$SALIDA/condiciones.txt"
 
@@ -198,7 +216,7 @@ marca "Experimento $TARGET -> $SALIDA"
 IFS=',' read -r -a LISTA <<< "$ESCENARIOS"
 for e in "${LISTA[@]}"; do
   case "$e" in
-    nominal|rafaga|criticos|fallo|balance) "$e" ;;
+    nominal|rafaga|concurrencia|criticos|fallo|balance) "$e" ;;
     *) marca "Escenario desconocido: $e" ;;
   esac
 done
