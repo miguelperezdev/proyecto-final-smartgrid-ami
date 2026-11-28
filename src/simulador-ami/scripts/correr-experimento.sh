@@ -7,6 +7,7 @@
 #   scripts/correr-experimento.sh --target monolith
 #   scripts/correr-experimento.sh --target monolith --escenarios rafaga,balance --repeticiones 3
 #   scripts/correr-experimento.sh --target monolith --rapido          # prueba corta: 10 s y 1 repeticion
+#   ... --etiqueta distribuida-4pc     nombre de la variante (carpeta y analisis); por defecto el target
 #   AMI_EXP_INICIAR=... AMI_EXP_DETENER=... AMI_EXP_BALANCE=... \
 #     scripts/correr-experimento.sh --target distributed --endpoint "IRecepcionDatagramas:tcp -h localhost -p 10100"
 #
@@ -21,6 +22,8 @@
 #   AMI_TOPOLOGIA       carpeta de la muestra (por defecto $AMI_HOME/salida/anual_16_transformadores)
 #   AMI_EXP_CARGA_MAX   carga de 1 minuto maxima para empezar una corrida (por defecto 1.5)
 #   AMI_EXP_CARGA_FIN_MAX  carga al terminar por encima de la cual la corrida se marca carga_alta_durante (por defecto 3)
+#   AMI_EXP_CARGA_REMOTA   comando que imprime la carga de 1 minuto de otras maquinas, una por linea (despliegue
+#                       en varios PC). Se usa la mayor entre esta maquina y esas.
 #   AMI_EXP_INICIAR, AMI_EXP_DETENER, AMI_EXP_BALANCE
 #                       comandos de control del destino. Para el monolito tienen valores por defecto.
 set -euo pipefail
@@ -30,11 +33,12 @@ AMI_HOME="${AMI_HOME:-$HOME/ami_miguel}"
 [[ -f "$AMI_HOME/entorno.sh" ]] && source "$AMI_HOME/entorno.sh"
 
 # ---------------------------------------------------------------- opciones
-TARGET=""; ENDPOINT=""; ESCENARIOS="nominal,rafaga,concurrencia,criticos,fallo,balance"; REPETICIONES=3; RAPIDO=0
+TARGET=""; ETIQUETA=""; ENDPOINT=""; ESCENARIOS="nominal,rafaga,concurrencia,criticos,fallo,balance"; REPETICIONES=3; RAPIDO=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --target)       TARGET="$2"; shift 2 ;;
     --endpoint)     ENDPOINT="$2"; shift 2 ;;
+    --etiqueta)     ETIQUETA="$2"; shift 2 ;;
     --escenarios)   ESCENARIOS="$2"; shift 2 ;;
     --repeticiones) REPETICIONES="$2"; shift 2 ;;
     --rapido)       RAPIDO=1; shift ;;
@@ -65,13 +69,18 @@ else
   INICIAR="${AMI_EXP_INICIAR:-}"; DETENER="${AMI_EXP_DETENER:-}"; BALANCE="${AMI_EXP_BALANCE:-}"
 fi
 
-SALIDA="$AMI_HOME/experimentos/$(date +%Y%m%d-%H%M%S)-$TARGET"
+ETIQUETA="${ETIQUETA:-$TARGET}"
+SALIDA="$AMI_HOME/experimentos/$(date +%Y%m%d-%H%M%S)-$ETIQUETA"
 mkdir -p "$SALIDA"
 CORRIDAS="$SALIDA/corridas.csv"
 echo "corrida,target,escenario,parametro,repeticion,inicio,fin,duracion_s,carga_antes,carga_despues,estado,nota" > "$CORRIDAS"
 
 marca() { echo "[$(date '+%H:%M:%S')] $*" | tee -a "$SALIDA/experimento.log"; }
-carga() { cut -d' ' -f1 /proc/loadavg; }
+carga() {
+  # "|| true": con pipefail, una maquina remota que no responde (o no haber remotas) no debe tumbar el script.
+  { cut -d' ' -f1 /proc/loadavg; if [[ -n "${AMI_EXP_CARGA_REMOTA:-}" ]]; then bash -c "$AMI_EXP_CARGA_REMOTA" 2>/dev/null || true; fi; } \
+    | awk 'NF { if ($1 + 0 > m) m = $1 + 0 } END { printf "%.2f\n", m }'
+}
 
 # Espera hasta 10 min a que la carga baje de CARGA_MAX. Devuelve 1 si no bajo (la corrida se marca).
 esperar_calma() {
@@ -206,7 +215,7 @@ balance() {
 
 # ---------------------------------------------------------------- ejecucion
 {
-  echo "target=$TARGET"; echo "endpoint=$ENDPOINT_EFECTIVO"; echo "escenarios=$ESCENARIOS"
+  echo "target=$TARGET"; echo "etiqueta=$ETIQUETA"; echo "endpoint=$ENDPOINT_EFECTIVO"; echo "escenarios=$ESCENARIOS"
   echo "repeticiones=$REPETICIONES"; echo "duracion_s=$DURACION"; echo "rafagas=$RAFAGAS"; echo "hilos=$HILOS"
   echo "topologia=$TOPOLOGIA"; echo "carga_max=$CARGA_MAX"; echo "carga_fin_max=$CARGA_FIN_MAX"; echo "host=$(hostname)"; echo "nucleos=$(nproc)"
   echo "memoria=$(free -g | awk '/Mem:/ {print $2 " GB"}')"; echo "inicio=$(date -Iseconds)"
