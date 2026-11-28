@@ -811,6 +811,7 @@ Los resultados del informe deben salir de la U, con las dos implementaciones en 
 | Máquina sin `tzdata` | PostgreSQL rechaza `TimeZone = 'America/Bogota'` y la importación falla | `diagnostico-u.sh` lo revisa; un Ubuntu de escritorio lo trae |
 | Proceso huérfano en un contenedor | Queda zombie y `kill -0` lo ve vivo | `detener.sh` trata un zombie como terminado |
 | Asumir que el puerto 5432 o el 5433 está libre en la U | Están ocupados por otros equipos; `pg_ctl` falla con `Address already in use` | Revisar con `ss -ltn`, elegir un puerto libre y guardarlo en `~/ami_miguel/entorno.sh` |
+| Reiniciar el servidor tras el fallo inducido con el simulador en la misma PC | En `205m05` los puertos efímeros empiezan en 9000 (`ip_local_port_range` = 9000–65000). El simulador, reintentando contra `localhost:9000` con el monolito caído, termina saliendo del puerto 9000 y se conecta consigo mismo; el monolito no puede volver a abrir el puerto (`Address already in use`) | `iniciar.sh` del monolito e `iniciar_nodo` de la distribuida reintentan hasta `AMI_ESPERA_PUERTO_S` (90 s); `correr-experimento.sh` marca `error` la corrida de fallo cuyo destino no volvió a arrancar |
 | Repetir una corrida del simulador con timestamps simulados | Todo llega como `Duplicado` por la clave `(meter_id, timestamp)` | El simulador usa la hora real de envío, creciente por dispositivo |
 
 ### Siguiente paso

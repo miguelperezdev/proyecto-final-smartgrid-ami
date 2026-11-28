@@ -21,7 +21,7 @@ if vivo "$PID"; then
   done
   if vivo "$PID"; then
     echo "No termino en 20 s; enviando SIGKILL a $PID"
-    kill -KILL "$PID"
+    kill -KILL "$PID" 2>/dev/null || true   # pudo terminar justo entre la revision y el SIGKILL
   fi
   echo "Monolito detenido (PID $PID)"
 else

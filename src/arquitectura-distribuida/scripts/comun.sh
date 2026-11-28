@@ -28,16 +28,27 @@ iniciar_nodo() {
   local nombre="$1" cmd="$2" listo="$3"; shift 3
   if vivo "$nombre"; then echo "$nombre ya corre (PID $(cat "$AMI_HOME/run/$nombre.pid"))"; return 0; fi
   local log="$AMI_HOME/logs/$nombre-$(date +%Y%m%d-%H%M%S).log"
-  touch "$log"; cd "$AMI_HOME"
-  # shellcheck disable=SC2086
-  nohup "$JAVA" ${AMI_JAVA_OPTS:-} -jar "$(jar)" "$cmd" --config "$CONFIG" "$@" > "$log" 2>&1 &
-  echo $! > "$AMI_HOME/run/$nombre.pid"
-  for _ in $(seq 1 90); do
-    if grep -q "$listo" "$log"; then echo "$nombre listo (PID $(cat "$AMI_HOME/run/$nombre.pid")), log $log"; return 0; fi
-    if ! vivo "$nombre"; then echo "$nombre termino al arrancar:"; tail -20 "$log"; rm -f "$AMI_HOME/run/$nombre.pid"; return 1; fi
-    sleep 1
+  # Puerto ocupado: se reintenta hasta AMI_ESPERA_PUERTO_S. En la U los puertos efimeros empiezan en 9000, asi que
+  # un cliente que reintenta contra un nodo caido en la misma PC puede quedar conectado consigo mismo en su puerto.
+  local limite=$(( $(date +%s) + ${AMI_ESPERA_PUERTO_S:-90} ))
+  cd "$AMI_HOME"
+  while true; do
+    : > "$log"
+    # shellcheck disable=SC2086
+    nohup "$JAVA" ${AMI_JAVA_OPTS:-} -jar "$(jar)" "$cmd" --config "$CONFIG" "$@" > "$log" 2>&1 &
+    echo $! > "$AMI_HOME/run/$nombre.pid"
+    for _ in $(seq 1 90); do
+      if grep -q "$listo" "$log"; then echo "$nombre listo (PID $(cat "$AMI_HOME/run/$nombre.pid")), log $log"; return 0; fi
+      vivo "$nombre" || break
+      sleep 1
+    done
+    if vivo "$nombre"; then echo "$nombre no mostro '$listo' en 90 s; revise $log"; return 1; fi
+    rm -f "$AMI_HOME/run/$nombre.pid"
+    if grep -q "Address already in use" "$log" && (( $(date +%s) < limite )); then
+      echo "$nombre: puerto ocupado, reintento en 2 s"; sleep 2; continue
+    fi
+    echo "$nombre termino al arrancar:"; tail -20 "$log"; return 1
   done
-  echo "$nombre no mostro '$listo' en 90 s; revise $log"; return 1
 }
 
 # detener_nodo <nombre>: SIGTERM por PID (nunca pkill: la maquina es compartida).
