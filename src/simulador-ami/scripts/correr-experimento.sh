@@ -125,6 +125,9 @@ corrida() {
   asegurar_destino
   antes="$(carga)"; t0="$(date +%s)"
   marca "Corrida $id (carga $antes)"
+  # Gancho para el escenario de fallo: el temporizador del corte debe arrancar con el simulador, no antes de la
+  # espera de calma (si no, el corte cae antes de la corrida y asegurar_destino lo deshace).
+  if [[ -n "${ANTES_DE_SIMULAR:-}" ]]; then "$ANTES_DE_SIMULAR"; fi
   vmstat -n 1 > "$dir/vmstat.log" 2>/dev/null & local vm=$!
   if ! (cd "$dir" && "$JAVA" -jar "$JAR" --config "$SIM/config/simulacion.yaml" --target "$TARGET" \
           --endpoint "$ENDPOINT_EFECTIVO" --topologia "$TOPOLOGIA" "$@" > simulador.log 2>&1); then
@@ -172,32 +175,51 @@ criticos() {
   done
 }
 
-# Detiene el destino a los CORTE_INICIO_S segundos de una rafaga y lo levanta CORTE_DURACION_S despues.
+# Lanza en segundo plano el corte de la repeticion CORTE_REP: detiene el destino a los CORTE_INICIO_S segundos de
+# empezar el simulador y lo levanta CORTE_DURACION_S despues. Lo llama corrida() justo antes del simulador.
+iniciar_corte() {
+  local ev="$SALIDA/fallo-r$CORTE_REP.eventos"
+  (
+    sleep $((CORTE_INICIO_S + 3))
+    echo "$(date +%s%3N) detener" >> "$ev"
+    bash -c "$DETENER" >> "$SALIDA/control.log" 2>&1
+    sleep "$CORTE_DURACION_S"
+    echo "$(date +%s%3N) iniciar" >> "$ev"
+    if bash -c "$INICIAR" >> "$SALIDA/control.log" 2>&1; then
+      echo "$(date +%s%3N) listo" >> "$ev"
+    else
+      echo "$(date +%s%3N) fallo_inicio" >> "$ev"
+    fi
+  ) &
+  CORTE_PID=$!
+}
+
+# marcar_error <corrida> <motivo>: la corrida queda como error en corridas.csv (el analisis la excluye).
+marcar_error() {
+  awk -F, -v OFS=, -v id="$1" -v mot="$2" '$1 == id { $11 = "error"; $12 = ($12 == "" ? mot : $12 ";" mot) } 1' \
+    "$CORRIDAS" > "$CORRIDAS.tmp" && mv "$CORRIDAS.tmp" "$CORRIDAS"
+}
+
 fallo() {
   [[ -n "$INICIAR" && -n "$DETENER" ]] || { marca "fallo: faltan AMI_EXP_INICIAR/AMI_EXP_DETENER; se omite"; return; }
   for r in $(seq 1 "$REPETICIONES"); do
-    (
-      sleep $((CORTE_INICIO_S + 3))
-      echo "$(date +%s%3N) detener" >> "$SALIDA/fallo-r$r.eventos"
-      bash -c "$DETENER" >> "$SALIDA/control.log" 2>&1
-      sleep "$CORTE_DURACION_S"
-      echo "$(date +%s%3N) iniciar" >> "$SALIDA/fallo-r$r.eventos"
-      if bash -c "$INICIAR" >> "$SALIDA/control.log" 2>&1; then
-        echo "$(date +%s%3N) listo" >> "$SALIDA/fallo-r$r.eventos"
-      else
-        echo "$(date +%s%3N) fallo_inicio" >> "$SALIDA/fallo-r$r.eventos"
-      fi
-    ) &
-    local corte=$! id="fallo-500dps-corte${CORTE_DURACION_S}s-r$r"
+    local id="fallo-500dps-corte${CORTE_DURACION_S}s-r$r" ini fin det
+    CORTE_REP=$r; CORTE_PID=""; ANTES_DE_SIMULAR=iniciar_corte
     corrida fallo "500dps-corte${CORTE_DURACION_S}s" "$r" -- --modo rafaga --tasa 500 --duracion "$DURACION" \
       --forzar-last-gasp 20
-    wait "$corte" || true
+    ANTES_DE_SIMULAR=""
+    [[ -n "$CORTE_PID" ]] && { wait "$CORTE_PID" || true; }
     mv "$SALIDA/fallo-r$r.eventos" "$SALIDA/$id/eventos.txt" 2>/dev/null || true
-    # Si el destino no volvio a arrancar, la corrida no mide recuperacion: se marca error (el analisis la excluye).
+    # Si el destino no volvio a arrancar, o el corte no cayo dentro de la corrida, la corrida no mide recuperacion.
     if grep -q fallo_inicio "$SALIDA/$id/eventos.txt" 2>/dev/null; then
       marca "  $id: el destino no volvio a arrancar tras el corte; corrida marcada error"
-      awk -F, -v OFS=, -v id="$id" '$1 == id { $11 = "error"; $12 = ($12 == "" ? "reinicio_fallido" : $12 ";reinicio_fallido") } 1' \
-        "$CORRIDAS" > "$CORRIDAS.tmp" && mv "$CORRIDAS.tmp" "$CORRIDAS"
+      marcar_error "$id" reinicio_fallido
+    fi
+    read -r ini fin <<< "$(awk -F, -v id="$id" '$1 == id { print $6, $7 }' "$CORRIDAS")"
+    det="$(awk '$2 == "detener" { print int($1 / 1000) }' "$SALIDA/$id/eventos.txt" 2>/dev/null)"
+    if [[ -z "$det" || -z "$ini" ]] || (( det < ini || det > fin )); then
+      marca "  $id: el corte no cayo dentro de la corrida; corrida marcada error"
+      marcar_error "$id" corte_fuera
     fi
   done
 }

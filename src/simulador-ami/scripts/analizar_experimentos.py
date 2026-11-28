@@ -72,12 +72,26 @@ def leer_corridas(carpeta: Path) -> pd.DataFrame:
                         "perdidos", "reintentos", "criticos_enviados", "criticos_confirmados", "throughput_dps",
                         "success_rate", "missing_rate", "p50_us", "p95_us", "p99_us", "max_us"]:
                 fila[col] = r[col]
+        if c["escenario"] == "fallo":
+            fila["corte_dentro"] = corte_dentro(dir_corrida / "eventos.txt", c["inicio"], c["fin"])
         duracion = dir_corrida / "duracion_ms.txt"
         if duracion.exists():
             fila["balance_s"] = int(duracion.read_text().strip()) / 1000
         fila.update(leer_vmstat(dir_corrida / "vmstat.log"))
         filas.append(fila)
     return pd.DataFrame(filas)
+
+
+def corte_dentro(eventos: Path, inicio: int, fin: int) -> bool:
+    """El corte del fallo inducido cuenta solo si se detuvo el destino mientras corria el simulador. Antes del
+    2026-11-28 el temporizador podia dispararse durante la espera de calma, y la corrida se media sin corte."""
+    if not eventos.exists():
+        return False
+    for linea in eventos.read_text().splitlines():
+        partes = linea.split()
+        if len(partes) == 2 and partes[1] == "detener":
+            return int(inicio) <= int(partes[0]) // 1000 <= int(fin)
+    return False
 
 
 def leer_vmstat(archivo: Path) -> dict:
@@ -364,8 +378,10 @@ def main() -> int:
 
     # Corridas que no se usan en tablas ni graficas: error, carga alta al empezar (nota del script) o carga alta
     # al terminar (otro usuario empezo a cargar la maquina en plena corrida). Quedan listadas en excluidas.csv.
+    # Tambien se excluye el fallo inducido cuyo corte no cayo dentro de la corrida.
+    corte_fuera = (det["escenario"] == "fallo") & ~det.get("corte_dentro", pd.Series(True, index=det.index)).fillna(False).astype(bool)
     contaminada = (det["nota"].fillna("").str.contains("carga_alta") | (det["estado"] != "ok")
-                   | (det["carga_despues"] >= args.carga_fin_max))
+                   | (det["carga_despues"] >= args.carga_fin_max) | corte_fuera)
     excluidas = det[contaminada]
     excluidas.to_csv(args.salida / "excluidas.csv", index=False)
     if not excluidas.empty:

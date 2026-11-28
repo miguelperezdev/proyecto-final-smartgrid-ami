@@ -12,7 +12,7 @@ Se lanzan con `setsid nohup <script> > /dev/null 2>&1 < /dev/null &` y guardan s
 | `orquestar-b.sh` | 205m04 | Primera tanda: cuando termina `orquestar.sh`, levanta la distribuida en 4 PC y corre el protocolo con el simulador en 205m04 |
 | `orquestar2.sh` | 205m05 | Segunda tanda (2026-11-28): fallo y balance del monolito y la distribuida en 1 PC completa (`distribuida-1pc`) |
 | `orquestar-b2.sh` | 205m04 | Segunda tanda de la variante de 4 PC. Con `AMI_B_SIN_ESPERA=1` y `AMI_B_ESCENARIOS` lo llama el supervisor |
-| `supervisar.sh` | 205m04 | Vigila `orquestar2.sh`, repite con `correr-a.sh` lo que no tenga 3 repeticiones limpias (`../faltantes-experimento.sh`) y luego completa la variante de 4 PC |
+| `supervisar.sh` | 205m04 | Vigila `orquestar2.sh`, repite con `correr-a.sh` lo que no tenga 3 repeticiones limpias (`../faltantes-experimento.sh`) y luego completa la variante de 4 PC. Con `AMI_SUP_SIN_FASE1=1`, `AMI_SUP_ESPERAR_LOG` y `AMI_SUP_LOG` se lanzó una segunda pasada que empieza cuando termina la primera (para repetir los fallos con el corte fuera de la corrida) |
 | `correr-a.sh` | 205m05 | Tanda de reparación de una variante (`monolith` o `distribuida-1pc`) pedida por el supervisor |
 
 Distribución de la variante de 4 PC: PostgreSQL y nodos 3 y 4 en 205m05 (los datos no se mueven), IceStorm y

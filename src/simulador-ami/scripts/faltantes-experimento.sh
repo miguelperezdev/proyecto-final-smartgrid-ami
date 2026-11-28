@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Dice que escenarios de una variante aun no tienen las repeticiones limpias pedidas, juntando todas sus carpetas
-# de experimento desde una fecha. Limpia = estado ok, sin nota carga_alta y carga al terminar menor que el umbral
-# (el mismo criterio con el que analizar_experimentos.py excluye corridas).
+# de experimento desde una fecha. Limpia = estado ok, sin nota carga_alta, carga al terminar menor que el umbral y,
+# en el fallo, el corte dentro de la corrida (el mismo criterio con el que analizar_experimentos.py las excluye).
 #
 # Uso: scripts/faltantes-experimento.sh <etiqueta> <desde AAAAMMDD-HHMMSS> <escenarios separados por coma> [repeticiones]
 #   scripts/faltantes-experimento.sh distribuida-4pc 20261128-005709 nominal,rafaga,concurrencia,criticos,fallo,balance
@@ -33,10 +33,24 @@ for d in "$AMI_HOME"/experimentos/*-"$ETIQUETA"; do
   [[ ! "$fecha" < "$DESDE" ]] && CARPETAS+=("$d/corridas.csv")
 done
 
+# Una corrida de fallo solo vale si el corte (linea "detener" de eventos.txt) cayo dentro de la corrida. Las
+# carpetas anteriores a esa comprobacion en correr-experimento.sh pueden traer cortes hechos antes de empezar.
+corte_dentro() {
+  local det
+  det="$(awk '$2 == "detener" { print int($1 / 1000) }' "$1/eventos.txt" 2>/dev/null)"
+  [[ -n "$det" ]] && (( det >= $2 && det <= $3 ))
+}
+
 # escenario,parametro -> repeticiones limpias
-LIMPIAS="$( { for c in "${CARPETAS[@]}"; do tail -n +2 "$c"; done; } 2>/dev/null \
-  | awk -F, -v m="$CARGA_FIN_MAX" '$11 == "ok" && $12 !~ /carga_alta/ && $10 + 0 < m { n[$3 "," $4]++ }
-                                   END { for (k in n) print k "," n[k] }')"
+LIMPIAS="$( for c in "${CARPETAS[@]}"; do
+    d="$(dirname "$c")"
+    tail -n +2 "$c" | while IFS=, read -r id _ esc par _ ini fin _ _ desp est nota; do
+      [[ "$est" == ok && "$nota" != *carga_alta* ]] || continue
+      awk -v c="$desp" -v m="$CARGA_FIN_MAX" 'BEGIN { exit !(c + 0 < m) }' || continue
+      [[ "$esc" != fallo ]] || corte_dentro "$d/$id" "$ini" "$fin" || continue
+      echo "$esc,$par"
+    done
+  done | sort | uniq -c | awk '{ print $2 "," $1 }' )"
 
 FALTAN=()
 IFS=',' read -r -a LISTA <<< "$ESCENARIOS"

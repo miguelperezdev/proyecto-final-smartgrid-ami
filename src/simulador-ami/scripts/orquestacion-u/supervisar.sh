@@ -6,7 +6,9 @@
 #  3. Corre la variante de 4 PC (orquestar-b2.sh) solo con los escenarios que le falten, hasta 3 rondas.
 # Nunca corre dos variantes a la vez: comparten 205m05 (PostgreSQL y nodos 3 y 4) y la carga ensucia la medicion.
 set -uo pipefail
-H=$HOME/ami_miguel; LOG=$H/logs/supervisor.log
+H=$HOME/ami_miguel; LOG="${AMI_SUP_LOG:-$H/logs/supervisor.log}"
+# AMI_SUP_ESPERAR_LOG=<log local>: antes de empezar, espera a que ese log diga TERMINADO (otra pasada en curso).
+# AMI_SUP_SIN_FASE1=1: no vigila a orquestar2.sh (ya termino); va directo a revisar y reparar.
 S="ssh -i $H/llaves/orquestar -o UserKnownHostsFile=$H/llaves/known_hosts -o BatchMode=yes -o ConnectTimeout=20"
 U5=swarch@192.168.7.65
 DESDE_A=20261128-083108     # inicio de la segunda tanda en 205m05 (lo anterior quedo con carga ajena)
@@ -59,8 +61,16 @@ correr_a() {
   vigilar "$log" "$pidf" "CORRER_A_FIN [0-9]+" || limpiar_u5
 }
 
-m "Supervisor iniciado. Fase 1: vigilar A2 (orquestar2.sh en 205m05)"
-vigilar "~/ami_miguel/logs/orquestar2.log" "~/ami_miguel/run/orquestar2.pid" "TERMINADO|ABORTADO" || limpiar_u5
+if [[ -n "${AMI_SUP_ESPERAR_LOG:-}" ]]; then
+  m "Esperando a que $(basename "$AMI_SUP_ESPERAR_LOG") diga TERMINADO"
+  until grep -qE "] TERMINADO$" "$AMI_SUP_ESPERAR_LOG" 2>/dev/null; do sleep "$PAUSA_S"; done
+fi
+if [[ "${AMI_SUP_SIN_FASE1:-0}" == 1 ]]; then
+  m "Supervisor iniciado sin fase 1 (orquestar2.sh ya termino)"
+else
+  m "Supervisor iniciado. Fase 1: vigilar A2 (orquestar2.sh en 205m05)"
+  vigilar "~/ami_miguel/logs/orquestar2.log" "~/ami_miguel/run/orquestar2.pid" "TERMINADO|ABORTADO" || limpiar_u5
+fi
 
 m "Fase 2: completar monolito y distribuida en 1 PC"
 for ronda in $(seq 1 "$RONDAS"); do
