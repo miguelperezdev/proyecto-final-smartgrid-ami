@@ -21,6 +21,7 @@
 #   AMI_JAVA            java para el simulador (por defecto el JDK portatil o el del sistema)
 #   AMI_TOPOLOGIA       carpeta de la muestra (por defecto $AMI_HOME/salida/anual_16_transformadores)
 #   AMI_EXP_CARGA_MAX   carga de 1 minuto maxima para empezar una corrida (por defecto 1.5)
+#   AMI_EXP_ESPERA_MAX_S   segundos maximos de espera a que la carga baje antes de cada corrida (por defecto 600)
 #   AMI_EXP_CARGA_FIN_MAX  carga al terminar por encima de la cual la corrida se marca carga_alta_durante (por defecto 3)
 #   AMI_EXP_CARGA_REMOTA   comando que imprime la carga de 1 minuto de otras maquinas, una por linea (despliegue
 #                       en varios PC). Se usa la mayor entre esta maquina y esas.
@@ -82,10 +83,11 @@ carga() {
     | awk 'NF { if ($1 + 0 > m) m = $1 + 0 } END { printf "%.2f\n", m }'
 }
 
-# Espera hasta 10 min a que la carga baje de CARGA_MAX. Devuelve 1 si no bajo (la corrida se marca).
+# Espera hasta AMI_EXP_ESPERA_MAX_S (por defecto 10 min) a que la carga baje de CARGA_MAX.
+# Devuelve 1 si no bajo (la corrida se hace igual y se marca carga_alta).
 esperar_calma() {
   local i
-  for i in $(seq 1 60); do
+  for i in $(seq 1 $(( ${AMI_EXP_ESPERA_MAX_S:-600} / 10 ))); do
     awk -v c="$(carga)" -v m="$CARGA_MAX" 'BEGIN { exit !(c < m) }' && return 0
     [[ $i -eq 1 ]] && marca "  carga $(carga) >= $CARGA_MAX: esperando a que la maquina se calme..."
     sleep 10
@@ -180,14 +182,23 @@ fallo() {
       bash -c "$DETENER" >> "$SALIDA/control.log" 2>&1
       sleep "$CORTE_DURACION_S"
       echo "$(date +%s%3N) iniciar" >> "$SALIDA/fallo-r$r.eventos"
-      bash -c "$INICIAR" >> "$SALIDA/control.log" 2>&1
-      echo "$(date +%s%3N) listo" >> "$SALIDA/fallo-r$r.eventos"
+      if bash -c "$INICIAR" >> "$SALIDA/control.log" 2>&1; then
+        echo "$(date +%s%3N) listo" >> "$SALIDA/fallo-r$r.eventos"
+      else
+        echo "$(date +%s%3N) fallo_inicio" >> "$SALIDA/fallo-r$r.eventos"
+      fi
     ) &
-    local corte=$!
+    local corte=$! id="fallo-500dps-corte${CORTE_DURACION_S}s-r$r"
     corrida fallo "500dps-corte${CORTE_DURACION_S}s" "$r" -- --modo rafaga --tasa 500 --duracion "$DURACION" \
       --forzar-last-gasp 20
     wait "$corte" || true
-    mv "$SALIDA/fallo-r$r.eventos" "$SALIDA/fallo-500dps-corte${CORTE_DURACION_S}s-r$r/eventos.txt" 2>/dev/null || true
+    mv "$SALIDA/fallo-r$r.eventos" "$SALIDA/$id/eventos.txt" 2>/dev/null || true
+    # Si el destino no volvio a arrancar, la corrida no mide recuperacion: se marca error (el analisis la excluye).
+    if grep -q fallo_inicio "$SALIDA/$id/eventos.txt" 2>/dev/null; then
+      marca "  $id: el destino no volvio a arrancar tras el corte; corrida marcada error"
+      awk -F, -v OFS=, -v id="$id" '$1 == id { $11 = "error"; $12 = ($12 == "" ? "reinicio_fallido" : $12 ";reinicio_fallido") } 1' \
+        "$CORRIDAS" > "$CORRIDAS.tmp" && mv "$CORRIDAS.tmp" "$CORRIDAS"
+    fi
   done
 }
 

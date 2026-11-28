@@ -28,9 +28,13 @@ import pandas as pd  # noqa: E402
 
 # Paleta categorica validada (dataviz, validate_palette.js: CVD y vision normal PASS). El naranja queda bajo 3:1
 # sobre blanco, por eso cada serie lleva ademas su propio marcador y cada grafica tiene su tabla.
+# Las series son variantes de despliegue (la etiqueta de condiciones.txt), no solo implementaciones: la distribuida
+# en 1 PC y en 4 PC se grafican por separado. "distributed" es la etiqueta por defecto (corridas en 1 PC).
 ESTILO = {
     "monolith": {"color": "#257de0", "marcador": "o", "nombre": "Monolito"},
     "distributed": {"color": "#f47230", "marcador": "s", "nombre": "Distribuida"},
+    "distribuida-1pc": {"color": "#f47230", "marcador": "s", "nombre": "Distribuida (1 PC)"},
+    "distribuida-4pc": {"color": "#00b894", "marcador": "^", "nombre": "Distribuida (4 PC)"},
 }
 TEXTO = "#191919"
 TEXTO_SECUNDARIO = "#666666"
@@ -40,12 +44,26 @@ REFERENCIA = "#9c9c9c"
 
 # ------------------------------------------------------------------ lectura
 
+def leer_etiqueta(carpeta: Path) -> str | None:
+    """Etiqueta de la variante (condiciones.txt). Las carpetas anteriores a --etiqueta no la traen."""
+    condiciones = carpeta / "condiciones.txt"
+    if condiciones.exists():
+        for linea in condiciones.read_text(encoding="utf-8").splitlines():
+            if linea.startswith("etiqueta="):
+                return linea.split("=", 1)[1].strip() or None
+    return None
+
+
 def leer_corridas(carpeta: Path) -> pd.DataFrame:
     corridas = pd.read_csv(carpeta / "corridas.csv", dtype={"parametro": str})
+    etiqueta = leer_etiqueta(carpeta)
     filas = []
     for _, c in corridas.iterrows():
         dir_corrida = carpeta / c["corrida"]
         fila = c.to_dict()
+        # "target" agrupa tablas y graficas: se usa la variante; la implementacion queda en su propia columna.
+        fila["implementacion"] = c["target"]
+        fila["target"] = etiqueta or c["target"]
         fila["carpeta"] = str(dir_corrida)
         resumen = dir_corrida / "resultados" / "simulador-resumen.csv"
         if resumen.exists():
