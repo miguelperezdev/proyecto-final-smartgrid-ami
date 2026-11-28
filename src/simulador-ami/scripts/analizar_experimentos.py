@@ -172,6 +172,10 @@ def resumir_balance(det: pd.DataFrame) -> pd.DataFrame:
             "Implementación": ESTILO.get(target, {}).get("nombre", target),
             "n": len(g),
             "Duración (s)": media_sd(g["balance_s"]),
+            # La primera corrida tras un rato sin balance lee el almacen con la cache de paginas fria y puede tardar
+            # 20 veces mas; la mediana y el rango lo dejan a la vista en vez de esconderlo en la desviacion.
+            "Mediana (s)": f"{g['balance_s'].median():.1f}",
+            "Mín – máx (s)": f"{g['balance_s'].min():.1f} – {g['balance_s'].max():.1f}",
             "Filas/s (151.372.800 filas)": media_sd(151_372_800 / g["balance_s"], 0),
             "CPU prom. (%)": media_sd(g.get("cpu_prom_pct", pd.Series(dtype=float))),
             "CPU pico (%)": media_sd(g.get("cpu_pico_pct", pd.Series(dtype=float))),
@@ -239,7 +243,7 @@ def grafica_throughput(det: pd.DataFrame, salida: Path) -> None:
     ax.plot(tasas, tasas, linestyle="--", color=REFERENCIA, linewidth=1.2, label="Ideal (todo lo pedido)")
     dibujar_series(ax, series)
     eje_tasas_log(ax, tasas)
-    ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _: numero(v)))
+    ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v:g}".replace(".", ",")))
     ax.set_ylim(bottom=0)
     ejes_limpios(ax, "Throughput real frente a la tasa pedida", "Tasa pedida (datagramas/s, escala log)",
                  "Datagramas confirmados por segundo")
@@ -260,7 +264,7 @@ def grafica_latencia(det: pd.DataFrame, salida: Path) -> None:
         eje_tasas_log(ax, tasas)
         ax.set_yscale("log")
         ax.yaxis.set_major_locator(LogLocator(base=10, subs=(1.0, 2.0, 5.0)))
-        ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _: numero(v)))
+        ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v:g}".replace(".", ",")))
         ax.yaxis.set_minor_formatter(NullFormatter())
         ejes_limpios(ax, f"Latencia {nombre}", "Tasa pedida (dps, log)", "Milisegundos (log)" if ax is ejes[0] else "")
     ejes[0].legend(frameon=False, loc="upper left")
@@ -290,7 +294,7 @@ def grafica_concurrencia(det: pd.DataFrame, salida: Path) -> None:
         ax.set_xticks(hilos)
         ax.xaxis.set_major_formatter(FuncFormatter(lambda v, _: numero(v)))
         ax.xaxis.set_minor_formatter(NullFormatter())
-        ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _: numero(v)))
+        ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v:g}".replace(".", ",")))
         ax.set_ylim(bottom=0)
         ax.margins(x=0.12)
         ejes_limpios(ax, titulo, "Hilos del simulador (datagramas en vuelo)", ylabel)
@@ -303,36 +307,47 @@ def grafica_concurrencia(det: pd.DataFrame, salida: Path) -> None:
 
 
 def grafica_balance(det: pd.DataFrame, salida: Path) -> None:
+    """Mediana con el rango min-max: la primera corrida con la cache de paginas fria es mucho mas lenta y una media
+    con desviacion la esconderia (o daria una barra de error bajo cero). Escala log: van de 1 s a 3 min."""
     if "balance_s" not in det:
         return
     bal = det[det["escenario"] == "balance"].dropna(subset=["balance_s"])
     if bal.empty:
         return
-    agg = bal.groupby("target", sort=False)["balance_s"].agg(["mean", "std", "count"]).fillna(0)
-    fig, ax = plt.subplots(figsize=(5, 4.5), dpi=200)
+    agg = bal.groupby("target", sort=False)["balance_s"].agg(["median", "min", "max", "count"])
+    fig, ax = plt.subplots(figsize=(5.5, 4.5), dpi=200)
     nombres = [ESTILO.get(t, {}).get("nombre", t) for t in agg.index]
     colores = [ESTILO.get(t, {}).get("color", TEXTO) for t in agg.index]
-    errores = agg["std"].where(agg["count"] > 1)  # sin barra de error con una sola corrida
-    barras = ax.bar(nombres, agg["mean"], yerr=errores, color=colores, width=0.4, capsize=4,
-                    edgecolor="white", linewidth=2)
+    errores = [agg["median"] - agg["min"], agg["max"] - agg["median"]]
+    barras = ax.bar(nombres, agg["median"], yerr=errores, color=colores, width=0.4, capsize=4,
+                    edgecolor="white", linewidth=2, error_kw={"color": TEXTO, "linewidth": 1})
     for b, (_, fila) in zip(barras, agg.iterrows()):
-        ax.annotate(f"{fila['mean']:.1f} s (n={int(fila['count'])})", (b.get_x() + b.get_width() / 2, b.get_height()),
-                    textcoords="offset points", xytext=(0, 6), ha="center", fontsize=9, color=TEXTO)
-    ejes_limpios(ax, "Análisis anual: balance de 151.372.800 lecturas", "", "Segundos (menos es mejor)")
-    ax.margins(y=0.15)
+        rango = f"{fila['min']:.1f}–{fila['max']:.1f}" if fila["count"] > 1 else ""
+        ax.annotate(f"{fila['median']:.1f} s\n{rango} (n={int(fila['count'])})",
+                    (b.get_x() + b.get_width() / 2, fila["max"]),
+                    textcoords="offset points", xytext=(0, 5), ha="center", fontsize=8, color=TEXTO)
+    ejes_limpios(ax, "Análisis anual: balance de 151.372.800 lecturas", "",
+                 "Segundos, mediana y mín–máx (log)")
+    ax.set_yscale("log")
+    ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v:g}".replace(".", ",")))
+    ax.set_ylim(0.3, agg["max"].max() * 4)
     fig.tight_layout()
     fig.savefig(salida / "balance-anual.png")
     plt.close(fig)
 
 
 def grafica_fallo(det: pd.DataFrame, salida: Path) -> None:
-    """Datagramas confirmados por segundo durante la corrida de fallo (primera repeticion de cada destino)."""
-    fallos = det[(det["escenario"] == "fallo") & (det["repeticion"] == 1)]
+    """Datagramas confirmados por segundo durante la corrida de fallo (primera repeticion de cada destino).
+    Un panel por variante: cada una tiene su propio intervalo de corte."""
+    fallos = det[(det["escenario"] == "fallo") & (det["repeticion"] == 1)].drop_duplicates("target")
     if fallos.empty:
         return
-    fig, ax = plt.subplots(figsize=(9, 4.5), dpi=200)
-    for _, c in fallos.iterrows():
+    fig, ejes = plt.subplots(len(fallos), 1, figsize=(9, 2.2 * len(fallos) + 0.6), dpi=200,
+                             sharex=True, sharey=True, squeeze=False)
+    ymax = 0
+    for ax, (_, c) in zip(ejes[:, 0], fallos.iterrows()):
         dir_corrida = Path(c["carpeta"])
+        e = ESTILO.get(c["target"], {"color": TEXTO, "nombre": c["target"]})
         llamadas = sorted((dir_corrida / "resultados").glob("simulador-llamadas-*.csv"))
         if not llamadas:
             continue
@@ -341,8 +356,8 @@ def grafica_fallo(det: pd.DataFrame, salida: Path) -> None:
         ll["segundo"] = ((ll["inicio_ms"] - t0) // 1000).astype(int)
         ok = ll[ll["resultado"] == "ok"].groupby("segundo")["tamano_lote"].sum()
         ok = ok.reindex(range(ll["segundo"].max() + 1), fill_value=0)
-        e = ESTILO.get(c["target"], {"color": TEXTO, "nombre": c["target"]})
-        ax.plot(ok.index, ok.values, color=e["color"], linewidth=2, label=e["nombre"])
+        ymax = max(ymax, ok.max())
+        ax.plot(ok.index, ok.values, color=e["color"], linewidth=2)
         eventos = dir_corrida / "eventos.txt"
         if eventos.exists():
             marcas = dict(l.split()[::-1] for l in eventos.read_text().splitlines() if l.strip())
@@ -350,13 +365,15 @@ def grafica_fallo(det: pd.DataFrame, salida: Path) -> None:
                 ini = (int(marcas["detener"]) - t0) / 1000
                 fin = (int(marcas["listo"]) - t0) / 1000
                 ax.axvspan(ini, fin, color=REJILLA, zorder=0)
-                ax.set_ylim(0, max(ax.get_ylim()[1], ok.max() * 1.3))  # espacio para la etiqueta
-                ax.annotate("destino detenido\n(hasta confirmar el arranque)", ((ini + fin) / 2, ax.get_ylim()[1] if ax.lines else 0),
-                            ha="center", va="top", fontsize=9, color=TEXTO_SECUNDARIO)
-    ejes_limpios(ax, "Fallo inducido: datagramas confirmados por segundo", "Segundos desde el inicio",
-                 "Confirmados por segundo")
-    ax.set_ylim(bottom=0)
-    ax.legend(frameon=False, loc="upper center", bbox_to_anchor=(0.5, -0.18), ncol=2)
+                ax.annotate(f"detenido {fin - ini:.0f} s\n(hasta confirmar el arranque)", ((ini + fin) / 2, 1),
+                            xycoords=("data", "axes fraction"), ha="center", va="top", fontsize=8,
+                            color=TEXTO_SECUNDARIO)
+        ejes_limpios(ax, e["nombre"], "", "Confirmados/s")
+        ax.title.set_fontsize(10)
+    ejes[0, 0].set_ylim(0, ymax * 1.35)
+    ejes[-1, 0].set_xlabel("Segundos desde el inicio", color=TEXTO_SECUNDARIO)
+    fig.suptitle("Fallo inducido: datagramas confirmados por segundo (corte de 10 s)", x=0.02, ha="left",
+                 color=TEXTO)
     fig.tight_layout()
     fig.savefig(salida / "fallo-inducido.png")
     plt.close(fig)
