@@ -1,4 +1,4 @@
-# Configuracion de la arquitectura distribuida (Deployment de 5 nodos). Middleware: ZeroC Ice 3.7.
+# Configuracion de la arquitectura distribuida (Deployment de 6 nodos). Middleware: ZeroC Ice 3.7.
 # El canal de eventos es IceStorm (IceBox). Cada seccion corresponde a un nodo del diagrama.
 #
 # Cualquier valor se puede sobrescribir con AMI_<RUTA>, por ejemplo:
@@ -16,7 +16,15 @@ ice:
 
 # ------------------------------------------------------------------ Nodo 3. Nodo de almacenamiento (puerto 10200)
 almacenamiento:
+  # ITimeSeriesStore, IConfigStore e IDataReader (este ultimo lo consumen los Workers del nodo 6).
   endpoints: tcp -h 0.0.0.0 -p 10200
+  # IDataReader: particion mensual del historico entregada por lotes a los Workers.
+  lectura_historico:
+    fetch_size: 10000
+    # Hebras de PostgreSQL por consulta. 0 = el paralelismo viene solo de los Workers (igual que el monolito).
+    postgres_paralelo: 0
+    # Un cursor sin uso (Worker caido) se cierra pasado este tiempo.
+    cursor_inactivo_s: 60
   # RepositorioConfig (topologia) y RepositorioAMI (series, historico, alarmas, balance).
   config:
     url: jdbc:postgresql://localhost:5432/ami_cod
@@ -86,34 +94,54 @@ ingesta:
     Ice.ThreadPool.Server.Size: 8
     Ice.ThreadPool.Server.SizeMax: 32
 
-# ------------------------------------------------------------------ Nodo 4. Analitica anual (puerto 10300)
+# ------------------------------------------------------------------ Nodo 4. Master analitico (puerto 10300)
+# Patron Master/Worker. El Master (MotorPerdidas) parte el anio en tareas y las reparte a los Workers del nodo 6.
 analitica:
+  # ILossAnalytics (nodo 5 y comando "balance") e IResultCollector (Workers).
   endpoints: tcp -h 0.0.0.0 -p 10300
   config_store: IConfigStore:tcp -h localhost -p 10200
   time_series_store: ITimeSeriesStore:tcp -h localhost -p 10200
-  # LectorDataSet lee el historico directamente de PostgreSQL (una particion mensual por tarea).
-  series:
-    url: jdbc:postgresql://localhost:5432/ami_series
-    usuario: ami
-    clave: ami
-  # columnar = copia columnar local mapeada en memoria (comando "columnar"); postgres = leer cada particion por JDBC.
-  # Si la copia falta o es de una carga anterior, la corrida lee de PostgreSQL y lo avisa en el log.
+  # ITaskAssign de cada Worker (nodo 6). Una linea por Worker; en una PC distinta, su host.
+  trabajadores:
+    - ITaskAssign:tcp -h localhost -p 10310
+    - ITaskAssign:tcp -h localhost -p 10311
+  # IResultCollector de este Master tal como lo alcanzan los Workers (el host debe ser visible desde el nodo 6).
+  colector_publicado: IResultCollector:tcp -h localhost -p 10300
+  # El comando "balance" pide la corrida a este Master.
+  master: ILossAnalytics:tcp -h localhost -p 10300
+  # Unidad de trabajo = un mes x un bloque de transformadores. 0 = todos los transformadores en una tarea por mes.
+  transformadores_por_tarea: 20
+  # Tareas que cada Worker puede tener en vuelo; debe ser menor o igual a worker.hilos.
+  tareas_por_worker: 4
+  # Sin resultado en este plazo la tarea se reasigna; tras max_reintentos reasignaciones la corrida falla.
+  plazo_tarea_s: 120
+  max_reintentos: 3
+  # Tiempo maximo que espera el comando "balance" a que termine la corrida.
+  espera_balance_s: 3600
+  # umbral | umbral_y_alarma
+  estrategia: umbral
+  espera_dependencias_s: 60
+
+# ------------------------------------------------------------------ Nodo 6. Worker analitico {1..N}
+# Un proceso por Worker: "worker --puerto 10311 --nombre worker-2" para levantar mas en la misma PC.
+worker:
+  # ITaskAssign. El puerto debe coincidir con una linea de analitica.trabajadores.
+  endpoints: tcp -h 0.0.0.0 -p 10310
+  # IDataReader del RepositorioAMI (nodo 3): el unico camino del Worker al historico.
+  data_reader: IDataReader:tcp -h localhost -p 10200
+  # Tareas que calcula a la vez.
+  hilos: 4
+  # Filas por lote que pide a IDataReader cuando lee del nodo 3.
+  lote_filas: 50000
+  # columnar = copia columnar local mapeada en memoria (comando "columnar"); remota = leer cada particion del nodo 3.
+  # Si la copia falta o es de una carga anterior, el Worker lee del nodo 3 y lo avisa en el log.
   fuente: columnar
   columnar:
     directorio: datos/columnar
-    # Solo en el servicio: deja las paginas en memoria al arrancar el nodo 4 (9 bytes por lectura en la cache).
+    # Solo en el servicio: deja las paginas en memoria al arrancar el Worker (9 bytes por lectura en la cache).
     precargar: true
     hilos_construccion: 4
   anio_precarga: 2025
-  # Fork/Join: 0 = una hebra por nucleo.
-  paralelismo: 0
-  # Unidad de trabajo = un mes x un bloque de transformadores. 0 = todos los transformadores en una tarea por mes.
-  transformadores_por_tarea: 50
-  fetch_size: 10000
-  # Hebras de PostgreSQL por consulta. 0 = el paralelismo viene solo del Fork/Join (igual que el monolito).
-  postgres_paralelo: 0
-  # umbral | umbral_y_alarma
-  estrategia: umbral
   espera_dependencias_s: 60
 
 perdidas:

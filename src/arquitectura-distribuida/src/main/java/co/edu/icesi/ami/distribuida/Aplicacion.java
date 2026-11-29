@@ -29,7 +29,8 @@ public final class Aplicacion {
                 case "terminal" -> co.edu.icesi.ami.distribuida.clientes.TerminalCampo.ejecutar(configuracion(a), a);
                 case "cliente" -> co.edu.icesi.ami.distribuida.clientes.ClienteApiExterno.ejecutar(configuracion(a), a);
                 case "analitica" -> co.edu.icesi.ami.distribuida.analitica.NodoAnalitica.servir(configuracion(a));
-                case "columnar" -> co.edu.icesi.ami.distribuida.analitica.NodoAnalitica.columnar(configuracion(a), a);
+                case "worker" -> co.edu.icesi.ami.distribuida.worker.NodoWorker.servir(configuracion(a), a);
+                case "columnar" -> co.edu.icesi.ami.distribuida.worker.NodoWorker.columnar(configuracion(a), a);
                 case "balance" -> co.edu.icesi.ami.distribuida.analitica.NodoAnalitica.balance(configuracion(a), a);
                 case "validar" -> co.edu.icesi.ami.distribuida.analitica.NodoAnalitica.validar(configuracion(a), a);
                 case "importar" -> co.edu.icesi.ami.distribuida.analitica.NodoAnalitica.importar(configuracion(a), a);
@@ -57,15 +58,16 @@ public final class Aplicacion {
 
     private static void ayuda() {
         System.out.println("""
-                Arquitectura distribuida Smart Grid AMI
+                Arquitectura distribuida Smart Grid AMI (6 nodos)
                 Uso: java -jar arquitectura-distribuida-all.jar <comando> [--config config/arquitectura.yaml] [opciones]
 
                 Nodos:
                   almacenamiento   Nodo 3: RepositorioAMI y RepositorioConfig
                   ingesta          Nodo 2: cola, IngestWorker y ProcesadorEventos (requiere IceStorm)
                   trabajador       IngestWorker adicionales contra el nodo 2
-                  analitica        Nodo 4: balance Fork/Join
+                  analitica        Nodo 4: Master analitico (MotorPerdidas, reparte el balance entre los Workers)
                   aplicacion       Nodo 5: API Gateway
+                  worker           Nodo 6: Worker analitico {1..N} [--puerto P] [--nombre N]
 
                 Clientes:
                   dashboard        [--usuario U --clave C --puerto P]
@@ -74,8 +76,8 @@ public final class Aplicacion {
 
                 Datos y analitica:
                   importar         --origen CARPETA [--telemetria ARCHIVO] [--solo-topologia] [--reemplazar]
-                  columnar         [--anio A]  (copia columnar en el nodo 4; repetir tras cada importacion)
-                  balance          [--anio A] [--estrategia umbral|umbral_y_alarma]
+                  columnar         [--anio A]  (copia columnar local del Worker; repetir tras cada importacion)
+                  balance          [--anio A]  (pide la corrida al Master y espera; la estrategia es analitica.estrategia)
                   validar          --referencia balance_mensual_referencia.csv [--anio A] [--tolerancia PCT]
                 """);
     }

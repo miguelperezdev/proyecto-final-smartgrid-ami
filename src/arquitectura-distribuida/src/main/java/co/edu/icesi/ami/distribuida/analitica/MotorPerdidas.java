@@ -6,10 +6,7 @@ import co.edu.icesi.ami.contrato.ILossAnalytics;
 import co.edu.icesi.ami.contrato.ITimeSeriesStorePrx;
 import co.edu.icesi.ami.contrato.ResumenCorrida;
 import co.edu.icesi.ami.distribuida.contrato.Convertidores;
-import co.edu.icesi.ami.distribuida.dominio.BalanceCircuito;
-import co.edu.icesi.ami.distribuida.dominio.BalanceMensual;
 import co.edu.icesi.ami.distribuida.dominio.Clasificacion;
-import co.edu.icesi.ami.distribuida.topologia.CatalogoTopologia;
 import co.edu.icesi.ami.distribuida.util.Log;
 import com.zeroc.Ice.Current;
 import java.util.ArrayList;
@@ -19,18 +16,19 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * Componente MotorPerdidas del nodo 4 (ILossAnalytics): calcula el balance mensual y el porcentaje de perdidas
- * con Fork/Join, clasifica los transformadores y circuitos criticos y guarda el resultado en RepositorioAMI.
- * Es el sujeto real del Proxy: el API Gateway le consulta los indicadores a traves de ControladorWeb.
+ * Componente MotorPerdidas del nodo 4 (patron Master/Worker, rol Master). Ofrece ILossAnalytics, reparte el balance
+ * anual entre los WorkerPerdidas del nodo 6 con el {@link CoordinadorBalance}, clasifica los transformadores y
+ * circuitos criticos y guarda el resultado en RepositorioAMI (ITimeSeriesStore). Es tambien el sujeto real del Proxy:
+ * el API Gateway le consulta los indicadores a traves de ControladorWeb.
+ *
+ * Su IResultCollector lo implementa {@link ColectorResultados}, que se registra junto a este servant (un servant de
+ * Ice no puede implementar dos interfaces Slice).
  */
 public final class MotorPerdidas implements ILossAnalytics {
 
-    private final CatalogoTopologia catalogo;
-    private final java.util.function.IntFunction<IDataReader> lectores;
+    private final CoordinadorBalance coordinador;
     private final ITimeSeriesStorePrx almacen;
     private final EstrategiaClasificacion estrategia;
-    private final int paralelismo;
-    private final int transformadoresPorTarea;
     private final ExecutorService ejecutor = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "motor-perdidas");
         t.setDaemon(true);
@@ -38,15 +36,11 @@ public final class MotorPerdidas implements ILossAnalytics {
     });
     private final AtomicReference<ResumenCorrida> actual = new AtomicReference<>();
 
-    public MotorPerdidas(CatalogoTopologia catalogo, java.util.function.IntFunction<IDataReader> lectores,
-            ITimeSeriesStorePrx almacen,
-            EstrategiaClasificacion estrategia, int paralelismo, int transformadoresPorTarea) {
-        this.catalogo = catalogo;
-        this.lectores = lectores;
+    public MotorPerdidas(CoordinadorBalance coordinador, ITimeSeriesStorePrx almacen,
+            EstrategiaClasificacion estrategia) {
+        this.coordinador = coordinador;
         this.almacen = almacen;
         this.estrategia = estrategia;
-        this.paralelismo = paralelismo;
-        this.transformadoresPorTarea = transformadoresPorTarea;
     }
 
     /** Calcula el balance del anio, lo guarda y devuelve el resumen. Bloquea hasta terminar. */
@@ -56,17 +50,9 @@ public final class MotorPerdidas implements ILossAnalytics {
     }
 
     private ResumenCorrida ejecutarCorrida(long id, int anio) {
-        ResumenCorrida enCurso = resumen(id, "EN_CURSO", anio, 0, 0, 0, 0, 0, "");
-        actual.set(enCurso);
+        actual.set(resumen(id, "EN_CURSO", anio, 0, 0, coordinador.cantidadWorkers(), 0, 0, ""));
         try {
-            long inicioFuente = System.nanoTime();
-            IDataReader lector = lectores.apply(anio);
-            long aperturaMs = (System.nanoTime() - inicioFuente) / 1_000_000L;
-            ultimaFuente = lector instanceof AlmacenColumnar ? "columnar" : "postgres";
-            CalculadorBalanceForkJoin calculador = new CalculadorBalanceForkJoin(lector, catalogo, estrategia,
-                    paralelismo, transformadoresPorTarea);
-            // La duracion incluye abrir la fuente (comprobar la version y, si hace falta, mapear y precargar).
-            CalculadorBalanceForkJoin.Resultado r = calculador.ejecutar(anio).sumando(aperturaMs);
+            CoordinadorBalance.Resultado r = coordinador.ejecutar(id, anio);
 
             List<FilaBalance> filas = new ArrayList<>();
             r.balances().forEach(b -> filas.add(Convertidores.aFila(b)));
@@ -77,48 +63,27 @@ public final class MotorPerdidas implements ILossAnalytics {
             int criticosT = (int) r.balances().stream().filter(b -> b.clasificacion() == Clasificacion.CRITICO).count();
             int criticosC = (int) r.circuitos().stream().filter(b -> b.clasificacion() == Clasificacion.CRITICO)
                     .count();
-            ResumenCorrida fin = resumen(id, "TERMINADA", anio, r.filasLeidas(), r.duracionMs(), r.paralelismo(),
-                    criticosT, criticosC, "");
+            ResumenCorrida fin = resumen(id, "TERMINADA", anio, r.filasLeidas(), r.duracionMs(), r.workers(),
+                    criticosT, criticosC, String.format("workers=%d tareas=%d reasignaciones=%d", r.workers(),
+                            r.tareas(), r.reintentos()));
             actual.set(fin);
-            ultimoResultado = r;
-            Log.info("Corrida %d: %,d filas en %,d ms (%,.0f filas/s) con paralelismo %d, fuente %s | criticos: %d "
+            Log.info("Corrida %d: %,d filas en %,d ms (%,.0f filas/s) con %d Workers y %d tareas | criticos: %d "
                     + "transformador-mes, %d circuito-mes", id, r.filasLeidas(), r.duracionMs(),
-                    r.filasLeidas() * 1000.0 / Math.max(1, r.duracionMs()), r.paralelismo(), ultimaFuente,
-                    criticosT, criticosC);
+                    r.filasLeidas() * 1000.0 / Math.max(1, r.duracionMs()), r.workers(), r.tareas(), criticosT,
+                    criticosC);
             return fin;
         } catch (RuntimeException e) {
             Log.error("Corrida %d fallida: %s", id, e.getMessage());
-            ResumenCorrida error = resumen(id, "FALLIDA", anio, 0, 0, paralelismo, 0, 0, String.valueOf(e.getMessage()));
-            actual.set(error);
+            actual.set(resumen(id, "FALLIDA", anio, 0, 0, coordinador.cantidadWorkers(), 0, 0,
+                    String.valueOf(e.getMessage())));
             throw e;
         }
     }
 
-    private volatile CalculadorBalanceForkJoin.Resultado ultimoResultado;
-    private volatile String ultimaFuente = "";
-
-    /** "columnar" o "postgres": de donde leyo la ultima corrida. */
-    public String ultimaFuente() {
-        return ultimaFuente;
-    }
-
-    /** Resultado de la ultima corrida terminada en este proceso (para imprimir el detalle desde la linea de comandos). */
-    public CalculadorBalanceForkJoin.Resultado ultimoResultado() {
-        return ultimoResultado;
-    }
-
-    public List<BalanceMensual> criticos(CalculadorBalanceForkJoin.Resultado r) {
-        return r.balances().stream().filter(b -> b.clasificacion() == Clasificacion.CRITICO).toList();
-    }
-
-    public List<BalanceCircuito> circuitosCriticos(CalculadorBalanceForkJoin.Resultado r) {
-        return r.circuitos().stream().filter(b -> b.clasificacion() == Clasificacion.CRITICO).toList();
-    }
-
-    private ResumenCorrida resumen(long id, String estado, int anio, long filas, long duracion, int par, int ct, int cc,
-            String detalle) {
+    private ResumenCorrida resumen(long id, String estado, int anio, long filas, long duracion, int workers, int ct,
+            int cc, String detalle) {
         return new ResumenCorrida(id, "distribuida", estado, estrategia.nombre(), estrategia.umbralPct(), anio, filas,
-                duracion, par, ct, cc, detalle);
+                duracion, workers, ct, cc, detalle);
     }
 
     // ------------------------------------------------------------------ ILossAnalytics
@@ -130,7 +95,7 @@ public final class MotorPerdidas implements ILossAnalytics {
             throw new BalanceEnCurso(c.idCorrida);
         }
         long id = almacen.crearCorrida("distribuida", estrategia.nombre(), estrategia.umbralPct(), anio);
-        actual.set(resumen(id, "EN_CURSO", anio, 0, 0, paralelismo, 0, 0, ""));
+        actual.set(resumen(id, "EN_CURSO", anio, 0, 0, coordinador.cantidadWorkers(), 0, 0, ""));
         ejecutor.submit(() -> {
             try {
                 ejecutarCorrida(id, anio);

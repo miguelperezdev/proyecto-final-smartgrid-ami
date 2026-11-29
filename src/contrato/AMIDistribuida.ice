@@ -1,4 +1,4 @@
-// Contrato interno de la arquitectura distribuida (Deployment de 5 nodos).
+// Contrato interno de la arquitectura distribuida (Deployment de 6 nodos: 5 de servicio y el Worker analitico N6).
 // Solo lo compila el modulo arquitectura-distribuida. El simulador y el monolito usan unicamente AMI.ice.
 // Cada interfaz corresponde a una interfaz del diagrama de despliegue (se indica entre parentesis).
 
@@ -168,6 +168,37 @@ module contrato
         ListaFilasBalance consultarBalance(int anio, int mes);
     };
 
+    // ------------------------------------------------------------------ nodo 3 hacia nodo 6 (IDataReader)
+
+    sequence<short> ListaIndices;
+    sequence<double> ListaEnergias;
+    sequence<byte> ListaCodigos;
+
+    exception LecturaFallida { string motivo; };
+
+    // Lote de lecturas del historico en columnas (secuencias de tipos primitivos: Ice las codifica en bloque).
+    // El medidor viaja como indice en un diccionario que se va completando lote a lote.
+    struct LoteLecturas
+    {
+        ListaTexto medidoresNuevos;     // medidores vistos por primera vez en este lote; el indice es el orden de aparicion
+        ListaIndices medidor;
+        ListaEnergias energiaKwh;
+        ListaCodigos codigo;            // codigo de evento del dataset (0 = NORMAL)
+        bool fin;                       // true en el ultimo lote de la particion
+    };
+
+    // Nodo 3. RepositorioAMI ofrece IDataReader al LectorDataSet de cada Worker (nodo 6).
+    // Una particion es un mes del historico, opcionalmente filtrada por medidores (lista vacia = todos).
+    interface IDataReader
+    {
+        // Version de la carga del historico: sirve para saber si una copia local sigue vigente.
+        long versionHistorico();
+        // Devuelve el cursor. Se cierra con cerrarParticion; si el Worker cae, el cursor vence solo.
+        long abrirParticion(int anio, int mes, ListaTexto medidores) throws LecturaFallida;
+        LoteLecturas siguienteLote(long cursor, int max) throws LecturaFallida;
+        void cerrarParticion(long cursor);
+    };
+
     // ------------------------------------------------------------------ nodo 2: mensajeria y procesamiento
 
     struct Mensaje
@@ -288,12 +319,63 @@ module contrato
     {
     };
 
-    // Nodo 4. MotorPerdidas (Fork/Join).
+    // ------------------------------------------------------------------ nodo 4 (Master) y nodo 6 (Worker)
+
     exception BalanceEnCurso { long idEjecucion; };
 
+    // Master/Worker. La unidad de trabajo es un mes de un bloque de transformadores.
+    struct TareaBalance
+    {
+        long idCorrida;
+        int numero;                     // unico dentro de la corrida
+        int anio;
+        int mes;
+        ListaTexto transformadores;     // bloque de transformadores (informativo)
+        ListaTexto medidores;           // sus macromedidores y medidores de clientes: lo que el Worker debe leer
+    };
+
+    // Minimo y maximo de energia acumulada de un medidor en el mes: lo unico que el Master necesita para el balance.
+    struct RangoMedidor
+    {
+        string meterId;
+        int mes;
+        double min;
+        double max;
+        long filas;
+        int alarmasTamper;
+    };
+    sequence<RangoMedidor> ListaRangos;
+
+    struct ResultadoTarea
+    {
+        long idCorrida;
+        int numero;
+        string trabajador;
+        bool exito;
+        string error;                   // vacio si exito
+        ListaRangos rangos;
+        long filasLeidas;
+        long duracionMs;
+    };
+
+    // Nodo 4. MotorPerdidas (Master) ofrece IResultCollector: cada Worker entrega aqui el resultado de su tarea.
+    // La entrega es idempotente por (idCorrida, numero): un reintento del Worker no se cuenta dos veces.
+    interface IResultCollector
+    {
+        void entregar(ResultadoTarea resultado);
+    };
+
+    // Nodo 6. WorkerPerdidas ofrece ITaskAssign al Master. Responde de inmediato (false = ocupado o no acepta)
+    // y entrega el resultado por el colector recibido, no en la respuesta.
+    interface ITaskAssign
+    {
+        bool asignar(TareaBalance tarea, IResultCollector* colector);
+    };
+
+    // Nodo 4. MotorPerdidas (Master).
     interface ILossAnalytics
     {
-        // Asincrono: devuelve el id de la corrida y sigue calculando.
+        // Asincrono: devuelve el id de la corrida y sigue calculando con los Workers disponibles.
         long iniciarBalance(int anio) throws BalanceEnCurso;
         ResumenCorrida estadoBalance();
         ListaFilasBalance consultarBalance(int anio, int mes);

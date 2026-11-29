@@ -1,5 +1,6 @@
 package co.edu.icesi.ami.distribuida.analitica;
 
+import co.edu.icesi.ami.contrato.RangoMedidor;
 import co.edu.icesi.ami.distribuida.dominio.BalanceCircuito;
 import co.edu.icesi.ami.distribuida.dominio.BalanceMensual;
 import co.edu.icesi.ami.distribuida.dominio.Clasificacion;
@@ -66,18 +67,18 @@ public final class AcumuladorBalance {
         }
     }
 
-    /** Incorpora el resultado de recorrer todas las lecturas de un medidor en un mes (calculado por una tarea). */
-    public void registrarRango(int anio, FuenteSegmentos.Rango r) {
-        filas += r.filas();
-        int periodo = anio * 100 + r.mes();
-        Rango rango = rangos.computeIfAbsent(r.meterId(), k -> new HashMap<>())
+    /** Incorpora el resultado que un Worker calculo para un medidor en un mes. */
+    public void registrarRango(int anio, RangoMedidor r) {
+        filas += r.filas;
+        int periodo = anio * 100 + r.mes;
+        Rango rango = rangos.computeIfAbsent(r.meterId, k -> new HashMap<>())
                 .computeIfAbsent(periodo, k -> new Rango());
-        rango.registrar(r.min());
-        rango.registrar(r.max());
-        if (r.alarmasTamper() > 0) {
-            catalogo.medidor(r.meterId()).ifPresent(m -> tamper
+        rango.registrar(r.min);
+        rango.registrar(r.max);
+        if (r.alarmasTamper > 0) {
+            catalogo.medidor(r.meterId).ifPresent(m -> tamper
                     .computeIfAbsent(m.transformerId(), k -> new HashMap<>())
-                    .merge(periodo, r.alarmasTamper(), Integer::sum));
+                    .merge(periodo, r.alarmasTamper, Integer::sum));
         }
     }
 

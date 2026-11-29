@@ -1,16 +1,18 @@
 package co.edu.icesi.ami.distribuida.analitica;
 
+import co.edu.icesi.ami.contrato.BalanceEnCurso;
 import co.edu.icesi.ami.contrato.FilaBalance;
 import co.edu.icesi.ami.contrato.IConfigStorePrx;
+import co.edu.icesi.ami.contrato.IResultCollectorPrx;
+import co.edu.icesi.ami.contrato.ITaskAssignPrx;
 import co.edu.icesi.ami.contrato.ITimeSeriesStorePrx;
+import co.edu.icesi.ami.contrato.ILossAnalyticsPrx;
 import co.edu.icesi.ami.contrato.ResumenCorrida;
 import co.edu.icesi.ami.distribuida.config.Argumentos;
 import co.edu.icesi.ami.distribuida.config.Configuracion;
 import co.edu.icesi.ami.distribuida.contrato.Convertidores;
-import co.edu.icesi.ami.distribuida.dominio.BalanceCircuito;
 import co.edu.icesi.ami.distribuida.dominio.BalanceMensual;
 import co.edu.icesi.ami.distribuida.persistencia.BaseDatos;
-import co.edu.icesi.ami.distribuida.persistencia.RepositorioParticiones;
 import co.edu.icesi.ami.distribuida.topologia.CatalogoTopologia;
 import co.edu.icesi.ami.distribuida.util.ArranqueIce;
 import co.edu.icesi.ami.distribuida.util.Log;
@@ -30,29 +32,34 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * Nodo 4. Analitica anual (SIMD logico con Fork/Join): MotorPerdidas (ILossAnalytics, puerto 10300) y LectorDataSet.
+ * Nodo 4. Master analitico (Master/Worker): MotorPerdidas (ILossAnalytics) e IResultCollector en el puerto 10300.
+ * Reparte el balance entre los WorkerPerdidas del nodo 6 (ITaskAssign), que se listan en
+ * {@code analitica.trabajadores}.
  *
- * Comandos: {@code analitica} (servicio), {@code balance} (una corrida desde la linea de comandos, para los
- * experimentos) y {@code validar} (compara la ultima corrida con balance_mensual_referencia.csv).
+ * Comandos: {@code analitica} (servicio), {@code balance} (pide una corrida al servicio y espera el resultado, para los
+ * experimentos), {@code validar} (compara la ultima corrida con balance_mensual_referencia.csv) e {@code importar}.
  */
 public final class NodoAnalitica {
 
     private NodoAnalitica() {
     }
 
-    private record Contexto(CatalogoTopologia catalogo, ITimeSeriesStorePrx almacen, MotorPerdidas motor,
-            BaseDatos bdSeries, SelectorFuente fuentes) {
+    private static final class Contexto {
+        final CatalogoTopologia catalogo;
+        final MotorPerdidas motor;
+        final CoordinadorBalance coordinador;
+        final List<String> workers;
+
+        Contexto(CatalogoTopologia catalogo, MotorPerdidas motor, CoordinadorBalance coordinador,
+                List<String> workers) {
+            this.catalogo = catalogo;
+            this.motor = motor;
+            this.coordinador = coordinador;
+            this.workers = workers;
+        }
     }
 
-    private static BaseDatos baseSeries(Configuracion cfg) {
-        return new BaseDatos(cfg.texto("analitica.series.url", "jdbc:postgresql://localhost:5432/ami_series"),
-                cfg.texto("analitica.series.usuario", "ami"), cfg.texto("analitica.series.clave", "ami"),
-                cfg.zonaHoraria().getId(), null);
-    }
-
-    /** precargar solo tiene sentido en el servicio: en una corrida unica las paginas las traen las mismas tareas. */
-    private static Contexto preparar(Configuracion cfg, Communicator com, String estrategiaOpcion,
-            boolean precargar) {
+    private static Contexto preparar(Configuracion cfg, Communicator com) {
         int espera = cfg.entero("analitica.espera_dependencias_s", 60);
         IConfigStorePrx config = esperar("IConfigStore", () -> IConfigStorePrx.checkedCast(com.stringToProxy(
                 cfg.texto("analitica.config_store", "IConfigStore:tcp -h localhost -p 10200"))), espera);
@@ -61,49 +68,25 @@ public final class NodoAnalitica {
                         "ITimeSeriesStore:tcp -h localhost -p 10200"))), espera);
         CatalogoTopologia catalogo = Convertidores.aCatalogo(config.obtenerTopologia());
         EstrategiaClasificacion estrategia = EstrategiaClasificacion.desde(
-                estrategiaOpcion != null ? estrategiaOpcion : cfg.texto("analitica.estrategia", "umbral"),
-                cfg.decimal("perdidas.umbral_critico_pct", 8.0));
-        BaseDatos bd = baseSeries(cfg);
-        LectorDataSet lector = new LectorDataSet(bd, new RepositorioParticiones(cfg.zonaHoraria()),
-                cfg.entero("analitica.fetch_size", 10000), cfg.entero("analitica.postgres_paralelo", 0));
-        SelectorFuente fuentes = selector(cfg, lector, bd, precargar);
-        MotorPerdidas motor = new MotorPerdidas(catalogo, fuentes::para, almacen, estrategia,
-                cfg.entero("analitica.paralelismo", 0), cfg.entero("analitica.transformadores_por_tarea", 50));
-        return new Contexto(catalogo, almacen, motor, bd, fuentes);
-    }
+                cfg.texto("analitica.estrategia", "umbral"), cfg.decimal("perdidas.umbral_critico_pct", 8.0));
 
-    private static SelectorFuente selector(Configuracion cfg, LectorDataSet lector, BaseDatos bd,
-            boolean precargar) {
-        String fuente = cfg.texto("analitica.fuente", "columnar");
-        if (!fuente.equals("columnar") && !fuente.equals("postgres")) {
-            throw new IllegalArgumentException("analitica.fuente debe ser columnar o postgres: " + fuente);
+        // Cada Worker se alcanza por ITaskAssign; se le entrega el IResultCollector publicado de este Master.
+        IResultCollectorPrx colector = IResultCollectorPrx.uncheckedCast(com.stringToProxy(
+                cfg.texto("analitica.colector_publicado", "IResultCollector:tcp -h localhost -p 10300")));
+        List<String> endpoints = cfg.lista("analitica.trabajadores");
+        if (endpoints.isEmpty()) {
+            throw new IllegalArgumentException("analitica.trabajadores esta vacio: liste los ITaskAssign de los "
+                    + "Workers (nodo 6), por ejemplo \"ITaskAssign:tcp -h localhost -p 10310\"");
         }
-        return new SelectorFuente(lector, bd, cfg.ruta("analitica.columnar.directorio", "datos/columnar"),
-                fuente.equals("columnar"),
-                precargar && cfg.booleano("analitica.columnar.precargar", true));
-    }
-
-    // ------------------------------------------------------------------ almacen columnar
-
-    /** Construye en el disco del nodo 4 la copia columnar del historico que esta en PostgreSQL. */
-    public static int columnar(Configuracion cfg, Argumentos a) throws Exception {
-        int anio = Integer.parseInt(a.opcion("anio", "2025"));
-        Path raiz = cfg.ruta("analitica.columnar.directorio", "datos/columnar");
-        try (BaseDatos bd = baseSeries(cfg)) {
-            LectorDataSet lector = new LectorDataSet(bd, new RepositorioParticiones(cfg.zonaHoraria()),
-                    cfg.entero("analitica.fetch_size", 10000), cfg.entero("analitica.postgres_paralelo", 0));
-            long version = new SelectorFuente(lector, bd, raiz, true, false).versionHistorico();
-            long t0 = System.nanoTime();
-            long filas = AlmacenColumnar.construir(lector, raiz, anio, version,
-                    cfg.entero("analitica.columnar.hilos_construccion", 4));
-            Log.info("Almacen columnar %d listo en %s: %,d filas en %,d s", anio, raiz.toAbsolutePath(), filas,
-                    (System.nanoTime() - t0) / 1_000_000_000L);
-            if (filas == 0) {
-                Log.error("El historico de %d esta vacio: importe la muestra antes de construir el almacen", anio);
-                return 1;
-            }
+        List<TrabajadorRemoto> workers = new ArrayList<>();
+        for (String e : endpoints) {
+            ITaskAssignPrx proxy = ITaskAssignPrx.uncheckedCast(com.stringToProxy(e)).ice_invocationTimeout(10_000);
+            workers.add(new TrabajadorIce(e, proxy, colector));
         }
-        return 0;
+        CoordinadorBalance coordinador = new CoordinadorBalance(catalogo, estrategia, workers,
+                cfg.entero("analitica.transformadores_por_tarea", 20), cfg.entero("analitica.tareas_por_worker", 4),
+                cfg.largo("analitica.plazo_tarea_s", 120) * 1000L, cfg.entero("analitica.max_reintentos", 3));
+        return new Contexto(catalogo, new MotorPerdidas(coordinador, almacen, estrategia), coordinador, endpoints);
     }
 
     private static <T> T esperar(String nombre, java.util.function.Supplier<T> intento, int segundos) {
@@ -126,26 +109,22 @@ public final class NodoAnalitica {
         }
     }
 
-    // ------------------------------------------------------------------ servicio
+    // ------------------------------------------------------------------ servicio (Master)
 
     public static int servir(Configuracion cfg) throws Exception {
         try (Communicator com = ArranqueIce.crear(cfg, "analitica")) {
             Runnable listo = ArranqueIce.instalarGancho(com, "analitica");
             try {
-                Contexto ctx = preparar(cfg, com, null, true);
-                try (BaseDatos bd = ctx.bdSeries()) {
-                    ctx.fuentes().para(cfg.entero("analitica.anio_precarga", 2025));
-                    String endpoints = cfg.texto("analitica.endpoints", "tcp -h 0.0.0.0 -p 10300");
-                    ObjectAdapter adaptador = com.createObjectAdapterWithEndpoints("Analitica", endpoints);
-                    adaptador.add(ctx.motor(), Util.stringToIdentity("ILossAnalytics"));
-                    adaptador.activate();
-                    Log.info("Nodo 4 listo: ILossAnalytics en %s | paralelismo %s | %d transformadores",
-                            endpoints, cfg.entero("analitica.paralelismo", 0) == 0 ? "nucleos ("
-                                    + Runtime.getRuntime().availableProcessors() + ")"
-                                    : cfg.entero("analitica.paralelismo", 0), ctx.catalogo().transformadores().size());
-                    com.waitForShutdown();
-                    ctx.motor().cerrar();
-                }
+                Contexto ctx = preparar(cfg, com);
+                String endpoints = cfg.texto("analitica.endpoints", "tcp -h 0.0.0.0 -p 10300");
+                ObjectAdapter adaptador = com.createObjectAdapterWithEndpoints("Analitica", endpoints);
+                adaptador.add(ctx.motor, Util.stringToIdentity("ILossAnalytics"));
+                adaptador.add(new ColectorResultados(ctx.coordinador), Util.stringToIdentity("IResultCollector"));
+                adaptador.activate();
+                Log.info("Nodo 4 (Master) listo: ILossAnalytics e IResultCollector en %s | %d transformadores | "
+                        + "Workers: %s", endpoints, ctx.catalogo.transformadores().size(), ctx.workers);
+                com.waitForShutdown();
+                ctx.motor.cerrar();
             } finally {
                 listo.run();
             }
@@ -155,31 +134,62 @@ public final class NodoAnalitica {
 
     // ------------------------------------------------------------------ balance desde la linea de comandos
 
+    /**
+     * Pide una corrida al Master en servicio (ILossAnalytics, puerto 10300) y espera a que termine. El calculo lo hacen
+     * los Workers; esta orden solo lo dispara y registra el resumen en resultados/balance-distribuida.csv.
+     */
     public static int balance(Configuracion cfg, Argumentos a) throws Exception {
         int anio = Integer.parseInt(a.opcion("anio", "2025"));
         try (Communicator com = ArranqueIce.crear(cfg, "analitica")) {
-            Contexto ctx = preparar(cfg, com, a.opcion("estrategia", null), false);
-            try (BaseDatos bd = ctx.bdSeries()) {
-                Log.info("Balance con Fork/Join (anio %d)", anio);
-                ResumenCorrida r = ctx.motor().ejecutar(anio);
-                CalculadorBalanceForkJoin.Resultado det = ctx.motor().ultimoResultado();
-                for (BalanceMensual b : ctx.motor().criticos(det)) {
-                    Log.info("  CRITICO %d-%02d %s (%s): %.2f %% (tamper %d)", b.anio(), b.mes(), b.transformerId(),
-                            b.circuitId(), b.porcentajePerdidas(), b.alarmasTamper());
-                }
-                for (BalanceCircuito b : ctx.motor().circuitosCriticos(det)) {
-                    Log.info("  CIRCUITO CRITICO %d-%02d %s: %.2f %% agregado, %d de %d transformadores criticos",
-                            b.anio(), b.mes(), b.circuitId(), b.porcentajePerdidas(), b.transformadoresCriticos(),
-                            b.transformadores());
-                }
-                registrarCorrida(cfg, r, det, ctx.motor().ultimaFuente());
+            ILossAnalyticsPrx master = esperar("ILossAnalytics", () -> ILossAnalyticsPrx.checkedCast(
+                    com.stringToProxy(cfg.texto("analitica.master", "ILossAnalytics:tcp -h localhost -p 10300"))),
+                    cfg.entero("analitica.espera_dependencias_s", 60));
+            long id;
+            try {
+                id = master.iniciarBalance(anio);
+            } catch (BalanceEnCurso e) {
+                id = e.idEjecucion;
+                Log.info("Ya hay una corrida en curso (%d): se espera a que termine", id);
             }
+            Log.info("Balance con Master/Worker (anio %d, corrida %d)", anio, id);
+            ResumenCorrida r;
+            long limite = System.currentTimeMillis() + cfg.largo("analitica.espera_balance_s", 3600) * 1000L;
+            while (true) {
+                r = master.estadoBalance();
+                if (r.idCorrida == id && !"EN_CURSO".equals(r.estado)) {
+                    break;
+                }
+                if (System.currentTimeMillis() > limite) {
+                    throw new IllegalStateException("La corrida " + id + " no termino a tiempo");
+                }
+                Thread.sleep(200);
+            }
+            if (!"TERMINADA".equals(r.estado)) {
+                Log.error("Corrida %d %s: %s", r.idCorrida, r.estado, r.detalle);
+                return 1;
+            }
+            FilaBalance[] filas = master.consultarBalance(anio, 0);
+            int balances = 0;
+            for (FilaBalance f : filas) {
+                if ("TRANSFORMADOR".equals(f.nivel)) {
+                    balances++;
+                    if (f.critico) {
+                        Log.info("  CRITICO %d-%02d %s (%s): %.2f %% (tamper %d)", f.anio, f.mes, f.idTransformador,
+                                f.circuitId, f.porcentaje, f.alarmasTamper);
+                    }
+                } else if (f.critico) {
+                    Log.info("  CIRCUITO CRITICO %d-%02d %s: %.2f %% agregado, %d de %d transformadores criticos",
+                            f.anio, f.mes, f.circuitId, f.porcentaje, f.transformadoresCriticos, f.transformadores);
+                }
+            }
+            Log.info("Corrida %d terminada en %,d ms: %,d filas con %d Workers (%s)", r.idCorrida, r.duracionMs,
+                    r.filasLeidas, r.paralelismo, r.detalle);
+            registrarCorrida(cfg, r, balances);
         }
         return 0;
     }
 
-    private static void registrarCorrida(Configuracion cfg, ResumenCorrida r,
-            CalculadorBalanceForkJoin.Resultado det, String fuente) throws IOException {
+    private static void registrarCorrida(Configuracion cfg, ResumenCorrida r, int balances) throws IOException {
         Path dir = cfg.ruta("metricas.directorio", "resultados");
         Files.createDirectories(dir);
         Path archivo = dir.resolve("balance-distribuida.csv");
@@ -188,14 +198,12 @@ public final class NodoAnalitica {
                 StandardOpenOption.APPEND)) {
             if (nuevo) {
                 w.write("instante,implementacion,id_corrida,estrategia,umbral_pct,filas,duracion_ms,filas_por_s,"
-                        + "balances,criticos,memoria_usada_mb,nucleos,paralelismo,unidades,fuente\n");
+                        + "balances,criticos,workers,detalle\n");
             }
-            Runtime rt = Runtime.getRuntime();
-            w.write(String.format(Locale.ROOT, "%s,%s,%d,%s,%.2f,%d,%d,%.0f,%d,%d,%d,%d,%d,%d,%s%n", Instant.now(),
+            w.write(String.format(Locale.ROOT, "%s,%s,%d,%s,%.2f,%d,%d,%.0f,%d,%d,%d,%s%n", Instant.now(),
                     r.implementacion, r.idCorrida, r.estrategia, r.umbralPct, r.filasLeidas, r.duracionMs,
-                    r.filasLeidas * 1000.0 / Math.max(1, r.duracionMs), det.balances().size(),
-                    r.criticosTransformador, (rt.totalMemory() - rt.freeMemory()) / (1024 * 1024),
-                    rt.availableProcessors(), det.paralelismo(), det.unidades(), fuente));
+                    r.filasLeidas * 1000.0 / Math.max(1, r.duracionMs), balances, r.criticosTransformador,
+                    r.paralelismo, r.detalle.replace(',', ';')));
         }
         Log.info("Resumen agregado a %s", archivo);
     }

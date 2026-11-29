@@ -78,9 +78,16 @@ public final class NodoAlmacenamiento {
                     Util.stringToIdentity("ITimeSeriesStore"));
             adaptador.add(new RepositorioConfig(bdConfig, catalogo, java.util.List.copyOf(catalogo.medidores())),
                     Util.stringToIdentity("IConfigStore"));
-            adaptador.activate();
-            Log.info("Nodo 3 listo: ITimeSeriesStore e IConfigStore en %s", endpoints);
-            com.waitForShutdown();
+            // IDataReader: lo consumen los LectorDataSet de los Workers (nodo 6).
+            try (DataReaderAMI lectorHistorico = new DataReaderAMI(bdSeries, particiones,
+                    cfg.entero("almacenamiento.lectura_historico.fetch_size", 10000),
+                    cfg.entero("almacenamiento.lectura_historico.postgres_paralelo", 0),
+                    cfg.entero("almacenamiento.lectura_historico.cursor_inactivo_s", 60))) {
+                adaptador.add(lectorHistorico, Util.stringToIdentity("IDataReader"));
+                adaptador.activate();
+                Log.info("Nodo 3 listo: ITimeSeriesStore, IConfigStore e IDataReader en %s", endpoints);
+                com.waitForShutdown();
+            }
         }
     }
 }
