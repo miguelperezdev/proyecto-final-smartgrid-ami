@@ -32,9 +32,9 @@ Conviene decirlo así en la sustentación. Atribuir toda la diferencia con el mo
 ### Qué es y qué no es
 
 - Cada corrida **recorre las 151 millones de lecturas** y calcula `MAX - MIN` por medidor y mes y las alarmas TAMPER. No hay agregados precalculados.
-- PostgreSQL sigue siendo la fuente de verdad. La copia columnar es derivada y local al nodo 4.
+- PostgreSQL sigue siendo la fuente de verdad. La copia columnar es derivada y local a cada Worker (nodo 6).
 - Cada importación cambia la versión del histórico. Si la copia no corresponde, la corrida lee de PostgreSQL y lo avisa (comprobado).
-- Si el profesor exige que el análisis lea de la base de datos, usar `analitica.fuente: postgres` (unos 14 a 16 s). **Conviene confirmarlo antes de la sustentación.**
+- Si el profesor exige que el análisis lea de la base de datos, usar `worker.fuente: remota` (`AMI_WORKER_FUENTE=remota`): cada Worker lee su mes del nodo 3 por `IDataReader`. Ese tiempo **todavía no se ha medido con Master/Worker**; con el Fork/Join leyendo PostgreSQL eran 14 a 16 s. **Conviene confirmarlo antes de la sustentación.**
 
 ## 2. Ingesta en tiempo real
 
@@ -69,8 +69,8 @@ Las latencias de la distribuida publicadas antes del 2026-11-27 (p50 de 114 us) 
 
 | # | Cambio | Efecto |
 |---|---|---|
-| 1 | `AlmacenColumnar` en el nodo 4: un archivo por mes, energía y evento contiguos por medidor, mapeado en memoria | Balance de unos 14 s a 0,06 s |
-| 2 | Fork/Join de grano fino: 1.728 tareas (mes, medidor) con `RecursiveAction` en vez de 12 bloques | Reparto parejo entre hilos |
+| 1 | `AlmacenColumnar` (entonces en el nodo 4; hoy en cada Worker, nodo 6): un archivo por mes, energía y evento contiguos por medidor, mapeado en memoria | Balance de unos 14 s a 0,06 s |
+| 2 | Fork/Join de grano fino: 1.728 tareas (mes, medidor) con `RecursiveAction` en vez de 12 bloques. **Eliminado el 2026-11-29** (commit `a1e3c3d`): lo reemplazó el Master/Worker | Reparto parejo entre hilos |
 | 3 | Diario de la cola preasignado en tramos de 32 MB, con CRC32C por registro | `fsync` de 454 a 203 us (p50, prueba aislada) |
 | 4 | `prefetch` de 50 a 2000, que es un máximo: con poca carga los lotes siguen siendo pequeños | Persistencia sostenida de 47.000 a unas 243.000/s |
 | 5 | Un `IngestWorker` dedicado a `eventos-criticos` | Crítico aislado de 95 a 18 ms (p50) |
@@ -111,13 +111,13 @@ java -jar $JAR cliente --config $CFG --usuario admin --clave admin123 --ejecutar
 java -jar $JAR validar --config $CFG --referencia <balance_mensual_referencia.csv>
 ```
 
-Variables útiles: `AMI_ANALITICA_FUENTE=postgres|columnar`, `AMI_ANALITICA_PARALELISMO=1|2|4|8|0`, `AMI_INGESTA_PREFETCH`, `AMI_INGESTA_TRABAJADORES`. Reportar la primera corrida aparte de las siguientes.
+Variables útiles: `AMI_WORKER_FUENTE=columnar|remota`, `AMI_WORKER_HILOS`, `AMI_ANALITICA_TRANSFORMADORES_POR_TAREA`, `AMI_INGESTA_PREFETCH`, `AMI_INGESTA_TRABAJADORES`. El número de Workers se cambia con las líneas de `analitica.trabajadores` y los procesos levantados (`scripts/nodo.sh worker iniciar <puerto>`). Reportar la primera corrida aparte de las siguientes.
 
 ## 5. Antes de competir
 
 1. Preguntar qué se cronometra: el cálculo, el comando completo, o importación más cálculo; y si se admite una copia columnar derivada.
 2. Medir en la U. Con menos núcleos, un disco más lento o poca memoria, las cifras cambian.
-3. Probar `AMI_ANALITICA_PARALELISMO` en la U. En el portátil, 8 (núcleos físicos) fue algo mejor que 16: 0,060 frente a 0,070 s.
+3. Probar en la U con 1, 2 y 4 Workers y distintos `AMI_WORKER_HILOS`. Con el Fork/Join anterior, en el portátil 8 hilos (núcleos físicos) fue algo mejor que 16: 0,060 frente a 0,070 s.
 4. Si la memoria libre es menor que el almacén (1,3 GB en la muestra; unos 6,8 GB estimados para el dataset completo), el balance leerá de disco y será más lento.
 
 ## 6. Redespliegue en la U del 2026-11-29 (no comparable)
@@ -128,9 +128,13 @@ Mismo histórico (151.372.800 filas) en la `205m05`, las dos implementaciones co
 |---|---|---|
 | Monolito, balance secuencial | 330,4 s (458.196 filas/s) | Carga de 8 a 9; disco al 70 % de presión |
 | Distribuida, construcción del almacén columnar | 93 s con 2 hilos | Carga de 9 a 15. Con 4 hilos falló al abrir la conexión del mes 6 |
-| Distribuida, balance Master/Worker, 2 Workers, 12 tareas | 326 ms (corrida 1) y 705 ms (corrida 2) | Carga de 4 a 9; 0 reasignaciones; reparto 7 y 5 tareas |
+| Distribuida, balance Master/Worker, 2 Workers, 12 tareas | 326 ms (corrida 1), 705 ms (corrida 2) y 695 ms (corrida 3) | Carga de 4 a 9; 0 reasignaciones; en la corrida 2, 7 y 5 tareas por Worker. La corrida 3 es la del jar final, sin el código del Fork/Join |
 
 **Estas cifras no se usan en el informe.** Otro equipo tenía la máquina cargada (PostgreSQL en Docker con un `ANALYZE` largo) y el monolito siguió corriendo mientras se medía la distribuida. Como referencia, el mismo balance del monolito tardó de 175 a 185 s en las corridas del 27 y 28 de noviembre con la máquina tranquila. El resumen de la corrida 1 de la distribuida dice "4 Workers" por un error de conteo del Master corregido ese mismo día (ver `docs/CAMBIOS_AL_DEPLOYMENT.md`, punto 34): eran 2.
 
 Para la comparación: `uptime` menor que 1 antes y después, una sola implementación arriba, 3 repeticiones o más, y reportar la primera corrida aparte.
 
+Los resúmenes de esas corridas están en `~/ami_miguel/resultados/balance-distribuida.csv` (distribuida) y `~/ami_miguel/app/monolito-base/resultados/balance.csv` (monolito). Dos cuidados al usarlos:
+
+- El CSV de la distribuida tenía la cabecera del formato anterior (15 columnas) y las corridas del 29 se escribieron con el nuevo (12 columnas: `...,criticos,workers,detalle`). Se dejó un archivo nuevo con la cabecera correcta y solo las corridas del 29; el original quedó en `respaldos/20261129/balance-distribuida-formato-viejo.csv`.
+- Al limpiar la base, `id_corrida` volvió a empezar en 1 en las dos implementaciones: en el CSV del monolito hay identificadores repetidos entre el 28 y el 29. Distinguirlas por la columna `instante`.

@@ -175,7 +175,7 @@ export AMI_APLICACION_NOTIFICADOR_PUBLICADO="tcp -h <IP_ZT_U3> -p 10400"   # alc
 scripts/nodo.sh analitica iniciar && scripts/nodo.sh aplicacion iniciar
 ```
 
-PostgreSQL por defecto solo escucha en `localhost`. Para que el nodo 4 (otra PC) lea el histórico por JDBC hay que abrirlo con `listen_addresses` y `pg_hba.conf` de la PC del nodo 3 (es el clúster de usuario, sin `sudo`), o correr el nodo 4 en la misma PC que PostgreSQL, que es lo recomendable: el `LectorDataSet` lee decenas de GB.
+PostgreSQL escucha solo en `localhost` y así debe quedarse: solo el nodo 3 abre conexiones JDBC. Los Workers (nodo 6) leen el histórico por `IDataReader` (Ice, puerto 10200), tanto para construir su almacén columnar como con `worker.fuente: remota`, así que pueden correr en otra PC sin abrir PostgreSQL a la red. Construir el columnar trae el año completo por ZeroTier una vez por PC; después cada Worker lee de su copia local.
 
 Orden de arranque: PostgreSQL, nodo 3, IceStorm, nodo 2, Workers (nodo 6), nodo 4, nodo 5. En la variante B, cada Worker apunta al nodo 3 con `AMI_WORKER_DATA_READER="IDataReader:tcp -h <IP_ZT_U1> -p 10200"`, y `analitica.trabajadores` y `analitica.colector_publicado` del YAML del Master llevan las IP ZeroTier de los Workers y del Master. Cada nodo espera hasta 60 s a sus dependencias (`espera_dependencias_s`). Detener con `scripts/detener-todo.sh` o `scripts/nodo.sh <nodo> detener`: usan el PID guardado en `~/ami_miguel/run`, nunca `pkill java` (máquina compartida).
 
@@ -215,7 +215,7 @@ El mismo balance se puede lanzar por el gateway con el rol `ADMIN` (así lo har�
 java -jar $JAR cliente --config $CFG --usuario admin --clave admin123 --ejecutar-balance
 ```
 
-Resultado esperado: 192 filas, 192 correctas (tolerancia 0,01 %), 42 transformador-mes críticos. El tiempo y los recursos quedan en `resultados/balance-distribuida.csv` (columnas `paralelismo` y `fuente`; `nucleos` es de la PC). Para la comparación, correr el balance del monolito en las mismas condiciones (`java -jar monolito-base-*-all.jar balance --anio 2025`, que registra en la tabla `corrida_balance` y en su propio `resultados/balance.csv`). Repetir 3 veces cada uno, con la tabla en caché y también tras descartar la caché si se puede, y reportar media y desviación. Medidas de referencia del portátil: distribuida 0,06 s con el nodo en servicio (14 a 16 s con `AMI_ANALITICA_FUENTE=postgres`) y monolito 113,9 s. Ver `docs/RENDIMIENTO.md`.
+Resultado esperado: 192 filas, 192 correctas (tolerancia 0,01 %), 42 transformador-mes críticos. El resumen queda en `resultados/balance-distribuida.csv` (columnas `...,criticos,workers,detalle`; `detalle` dice cuántas tareas hubo y cuántas se reasignaron). Si el archivo viene de una versión anterior, tiene otra cabecera: moverlo antes de medir para que se cree uno nuevo. Para la comparación, correr el balance del monolito en las mismas condiciones (`java -jar monolito-base-*-all.jar balance --anio 2025`, que registra en la tabla `corrida_balance` y en su propio `resultados/balance.csv`). Repetir 3 veces cada uno, con la tabla en caché y también tras descartar la caché si se puede, y reportar media y desviación. Medidas de referencia: en la U el 2026-11-29 (máquina cargada, no comparables), monolito 330 s y distribuida con 2 Workers 0,7 s; en el portátil, con la versión Fork/Join anterior, distribuida 0,06 s y monolito 113,9 s. Ver `docs/RENDIMIENTO.md`.
 
 La escalabilidad se mide con el número de Workers (líneas de `analitica.trabajadores` y procesos levantados) y con `AMI_WORKER_HILOS`. El log del Master indica cuántos Workers entregaron resultados y cuántas tareas se reasignaron.
 
@@ -335,8 +335,9 @@ Se volvió a desplegar el monolito y la distribuida con el código corregido de 
 | Limpieza | `lectura_tiempo_real`, `alarma`, `corrida_balance`, `balance_mensual` y `balance_circuito` vaciadas en las dos bases; `estado_transformador` en `SIN_DATOS`. Histórico intacto: 151.372.800 filas, 16.819.200 de macromedidores, 144 identificadores |
 | Monolito | Balance 2025: 151.372.800 filas, 192/192 correctas, 42 críticos, diferencia máxima 0,0018 %, **VALIDACION APROBADA** |
 | Distribuida | Columnar reconstruido (151.372.800 filas). Balance con 2 Workers y 12 tareas, 0 reasignaciones: 192/192, 42 críticos, **VALIDACION APROBADA** |
+| Jar final (14:27) | Se eliminó el código del Fork/Join que ya no se usaba (commit `a1e3c3d`) y se reemplazó el jar en la U tras verificar que todas las conexiones a la base eran de nuestros nodos. Corrida 3: 2 Workers, 12 tareas, 192/192, **VALIDACION APROBADA**. El jar anterior quedó en `respaldos/20261129/arquitectura-distribuida-con-forkjoin.jar` |
+| Resultados | `resultados/balance-distribuida.csv` rehecho con la cabecera del formato nuevo y solo las corridas del 29; el original en `respaldos/20261129/balance-distribuida-formato-viejo.csv` |
 
 No se reimportó el histórico (el esquema no cambió y los conteos cuadraban). No se ejecutó el simulador: `lectura_tiempo_real` y `alarma` quedaron vacías para los experimentos.
 
 **Los tiempos de ese día no sirven para la comparación**: otro equipo tenía un PostgreSQL en Docker con un `ANALYZE` largo y la carga de la máquina estuvo entre 6 y 19 (8 núcleos), con el disco al 70 a 96 % de presión. Medir con la máquina tranquila (`uptime` menor que 1) y con una sola implementación arriba. Ver `docs/RENDIMIENTO.md`, sección 6.
-
