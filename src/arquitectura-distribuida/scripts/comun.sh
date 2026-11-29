@@ -6,6 +6,17 @@ MODULO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 AMI_HOME="${AMI_HOME:-$HOME/ami_miguel}"
 # Ajustes de la maquina (puertos de PostgreSQL, URL de las bases): los mismos que usa el monolito.
 if [[ -f "$AMI_HOME/entorno.sh" ]]; then source "$AMI_HOME/entorno.sh"; fi
+# Modo mantenimiento (bd-mantenimiento.sh bloquear): mientras exista el candado no arranca nada que escriba en la
+# base. Detener siempre se permite. El despliegue propio pasa AMI_MANTENIMIENTO_PROPIO=1.
+case "$(basename "$0")" in
+  detener*|bd-mantenimiento.sh|postgres-usuario.sh|diagnostico-u.sh|preparar-*.sh|desplegar.sh|empaquetar.sh|generar-certificados.sh) ;;
+  *)
+    if [[ -f "$AMI_HOME/run/mantenimiento.lock" && "${AMI_MANTENIMIENTO_PROPIO:-0}" != 1 && " $* " != *" detener "* ]]; then
+      echo "DETENIDO: la base esta en mantenimiento ($(cat "$AMI_HOME/run/mantenimiento.lock"))." >&2
+      echo "Consulte: scripts/bd-mantenimiento.sh estado" >&2
+      exit 3
+    fi ;;
+esac
 # Java 21: AMI_JAVA, luego el JDK portatil de preparar-java.sh (en la U el del sistema es 17), luego el del PATH.
 if [[ -n "${AMI_JAVA:-}" ]]; then JAVA="$AMI_JAVA"
 elif [[ -x "$AMI_HOME/tools/jdk/bin/java" ]]; then JAVA="$AMI_HOME/tools/jdk/bin/java"

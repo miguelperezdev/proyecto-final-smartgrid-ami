@@ -23,7 +23,7 @@ scp -q "$MODULO"/build/libs/arquitectura-distribuida-*-all.jar "$DESTINO:~/$REMO
 scp -q "$MODULO"/config/*.yaml "$DESTINO:~/$REMOTO/arquitectura-distribuida/config/"
 scp -q "$MODULO"/config/icestorm/*.cfg "$DESTINO:~/$REMOTO/arquitectura-distribuida/config/icestorm/"
 scp -q "$MODULO"/scripts/*.sh "$DESTINO:~/$REMOTO/arquitectura-distribuida/scripts/"
-scp -q "$SRC"/monolito-base/scripts/postgres-usuario.sh "$DESTINO:~/$REMOTO/arquitectura-distribuida/scripts/"
+scp -q "$SRC"/monolito-base/scripts/{postgres-usuario,bd-mantenimiento}.sh "$DESTINO:~/$REMOTO/arquitectura-distribuida/scripts/"
 scp -q "$SRC"/simulador-ami/build/libs/simulador-ami-*-all.jar "$DESTINO:~/$REMOTO/simulador-ami/build/libs/"
 scp -q "$SRC"/simulador-ami/config/*.yaml "$DESTINO:~/$REMOTO/simulador-ami/config/"
 ssh "$DESTINO" "chmod +x ~/$REMOTO/arquitectura-distribuida/scripts/*.sh"

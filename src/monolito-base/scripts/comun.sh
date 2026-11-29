@@ -12,6 +12,18 @@ if [[ -f "$AMI_HOME/entorno.sh" ]]; then
   source "$AMI_HOME/entorno.sh"
 fi
 
+# Modo mantenimiento (bd-mantenimiento.sh bloquear): mientras exista el candado no arranca nada que escriba en la
+# base. Detener siempre se permite. El despliegue propio pasa AMI_MANTENIMIENTO_PROPIO=1.
+case "$(basename "$0")" in
+  detener*|bd-mantenimiento.sh|postgres-usuario.sh|diagnostico-u.sh|preparar-*.sh|desplegar.sh|empaquetar.sh|generar-certificados.sh) ;;
+  *)
+    if [[ -f "$AMI_HOME/run/mantenimiento.lock" && "${AMI_MANTENIMIENTO_PROPIO:-0}" != 1 && " $* " != *" detener "* ]]; then
+      echo "DETENIDO: la base esta en mantenimiento ($(cat "$AMI_HOME/run/mantenimiento.lock"))." >&2
+      echo "Consulte: scripts/bd-mantenimiento.sh estado" >&2
+      exit 3
+    fi ;;
+esac
+
 detectar_java() {
   if [[ -n "${AMI_JAVA:-}" ]]; then
     echo "$AMI_JAVA"

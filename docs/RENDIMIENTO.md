@@ -2,6 +2,8 @@
 
 Mediciones del 2026-11-27 en el portátil (AMD Ryzen 7 7730U, 8 núcleos y 16 hilos, 15 GB, NVMe), todo en la misma máquina y con poca memoria libre. **Son de referencia: las del informe salen de las PC de la U.** No se ha medido el dataset completo de 756 millones de filas ni ningún despliegue en varias máquinas.
 
+> **Desde el 2026-11-29 el balance de la distribuida usa Master/Worker** (N4 reparte 12 tareas entre los Workers de N6, cada uno con su copia columnar). Las secciones 1 y 3 describen la versión anterior, con Fork/Join dentro de N4; sirven para explicar de dónde sale la mejora, pero sus tiempos hay que volver a medirlos con Master/Worker. El primer registro en la U está en la sección 6.
+
 ## 1. Balance anual (151.372.800 lecturas)
 
 Todas las variantes producen el mismo balance; la validada contra la referencia da 192/192 (diferencia máxima 0,0018 %).
@@ -117,3 +119,18 @@ Variables útiles: `AMI_ANALITICA_FUENTE=postgres|columnar`, `AMI_ANALITICA_PARA
 2. Medir en la U. Con menos núcleos, un disco más lento o poca memoria, las cifras cambian.
 3. Probar `AMI_ANALITICA_PARALELISMO` en la U. En el portátil, 8 (núcleos físicos) fue algo mejor que 16: 0,060 frente a 0,070 s.
 4. Si la memoria libre es menor que el almacén (1,3 GB en la muestra; unos 6,8 GB estimados para el dataset completo), el balance leerá de disco y será más lento.
+
+## 6. Redespliegue en la U del 2026-11-29 (no comparable)
+
+Mismo histórico (151.372.800 filas) en la `205m05`, las dos implementaciones con el código corregido y la base recién limpiada (ver `docs/DESPLIEGUE_DISTRIBUIDO_ZEROTIER.md`, sección 11). Las dos validan 192/192 contra la referencia, con 42 transformador-mes críticos y diferencia máxima de 0,0018 %.
+
+| Medición | Valor | Condiciones |
+|---|---|---|
+| Monolito, balance secuencial | 330,4 s (458.196 filas/s) | Carga de 8 a 9; disco al 70 % de presión |
+| Distribuida, construcción del almacén columnar | 93 s con 2 hilos | Carga de 9 a 15. Con 4 hilos falló al abrir la conexión del mes 6 |
+| Distribuida, balance Master/Worker, 2 Workers, 12 tareas | 326 ms (corrida 1) y 705 ms (corrida 2) | Carga de 4 a 9; 0 reasignaciones; reparto 7 y 5 tareas |
+
+**Estas cifras no se usan en el informe.** Otro equipo tenía la máquina cargada (PostgreSQL en Docker con un `ANALYZE` largo) y el monolito siguió corriendo mientras se medía la distribuida. Como referencia, el mismo balance del monolito tardó de 175 a 185 s en las corridas del 27 y 28 de noviembre con la máquina tranquila. El resumen de la corrida 1 de la distribuida dice "4 Workers" por un error de conteo del Master corregido ese mismo día (ver `docs/CAMBIOS_AL_DEPLOYMENT.md`, punto 34): eran 2.
+
+Para la comparación: `uptime` menor que 1 antes y después, una sola implementación arriba, 3 repeticiones o más, y reportar la primera corrida aparte.
+

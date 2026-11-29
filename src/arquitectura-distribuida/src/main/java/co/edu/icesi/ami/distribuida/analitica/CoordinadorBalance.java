@@ -120,7 +120,8 @@ public final class CoordinadorBalance {
                 Log.error("Master: %s no responde (%s)", worker.nombre(), e.getMessage());
             }
             if (aceptada) {
-                corrida.workersQueTrabajaron.add(worker.nombre());
+                // Los Workers que trabajaron se cuentan al recibir su resultado (con el nombre que el Worker envia):
+                // contarlos tambien aqui, con el nombre del proxy, duplicaba cada Worker en el resumen.
                 corrida.ultimoProgresoNs = System.nanoTime();
                 return;
             }
