@@ -23,7 +23,7 @@ Refinamiento arquitectónico del sistema de operación, telemetría masiva y bal
 | Fase 4. Implementación monolítica (`src/monolito-base`) | Implementada y validada contra la referencia (enero, 80 transformadores) |
 | Fase 4. Implementación distribuida (`src/arquitectura-distribuida`) | Implementada y validada en el portátil (balance 192/192, ingesta, Observer, SSL); falta el despliegue en la U |
 | Simulador concurrente de dispositivos AMI (`src/simulador-ami`) | Medidores y macromedidores implementados; la terminal de campo es un cliente aparte de la distribuida (`terminal`) |
-| Análisis del año de mediciones y detección de pérdidas | Monolito (secuencial) y distribuida (Fork/Join), ambos validados 192/192 |
+| Análisis del año de mediciones y detección de pérdidas | Monolito (secuencial) y distribuida (Master/Worker), ambos validados 192/192 |
 | Consola de monitoreo en tiempo real | Monolito por polling; distribuida por Observer (IceStorm y callback al dashboard) |
 | Validación experimental comparativa | Guion listo (`docs/DESPLIEGUE_DISTRIBUIDO_ZEROTIER.md`); falta correrla en la U |
 | Informe en PDF | Generado; se actualiza con cada cambio |
@@ -56,8 +56,10 @@ Arquitectura distribuida refinada: Deployment UML 2.5 de **5 nodos** (`docs/diag
      PostgreSQL (histórico por mes)                  ControladorWeb, NotificadorEstados (Observer)
         ^  Ice TCP 10200 / JDBC                          |  Ice SSL 10443
         |                                                v
-[N4] Analítica anual (SIMD)  MotorPerdidas (Fork/Join)   DashboardCOD (MVC) | TerminalCampo | ClienteApiExterno
-     LectorDataSet + columnar <- Ice TCP 10300 --  N5
+[N4] Master analítico (MIMD)  MotorPerdidas (Master)    DashboardCOD (MVC) | TerminalCampo | ClienteApiExterno
+        ^  Ice TCP 10300 <- N5;  ITaskAssign 10310.. / IResultCollector 10300
+        v
+[N6] Worker analítico {1..N} (MIMD)  WorkerPerdidas, LectorDataSet + columnar  -- IDataReader 10200 --> N3
 ```
 
 | Patrón | Rol en la solución | Dónde |
@@ -69,7 +71,7 @@ Arquitectura distribuida refinada: Deployment UML 2.5 de **5 nodos** (`docs/diag
 | Observer | Avisa a los dashboards suscritos por zona cuando cambia el estado de la red | `ProcesadorEventos` → IceStorm → `NotificadorEstados` → `DashboardCOD` |
 | MVC | Separa vista, control y modelo | `DashboardCOD` / `ControladorWeb` / `ProcesadorEventos` y `RepositorioAMI` |
 | Proxy | Protege (sesión y rol) y cachea frente al sujeto real con la misma interfaz | `APIGateway` → `ControladorWeb` |
-| Fork/Join | Reparte el balance anual en hilos: una tarea por mes y bloque de transformadores | `MotorPerdidas` (N4) |
+| Master/Worker | Reparte el balance anual en tareas (mes × bloque de transformadores) entre procesos Worker y reasigna las que no se entregan | `MotorPerdidas` (N4) y `WorkerPerdidas` (N6) |
 
 El **monolito base** resuelve las mismas funciones en un solo proceso y sin ninguno de esos patrones arquitectónicos: es el control experimental. La justificación completa está en la Fase 2 del informe.
 
@@ -120,7 +122,7 @@ El **monolito base** resuelve las mismas funciones en un solo proceso y sin ning
 | Persistencia | PostgreSQL 16 o superior |
 | Lectura del dataset | DuckDB JDBC (Parquet y CSV) y `COPY` de PostgreSQL |
 | Tiempo real | Monolito: HTTP con polling. Distribuida: callback Ice bidireccional sobre SSL (Observer) |
-| Procesamiento paralelo | ForkJoinPool (solo en la distribuida) |
+| Procesamiento paralelo | Master/Worker sobre Ice, con un pool de hilos en cada Worker (solo en la distribuida) |
 
 No se usan productos que no se vieron en clase (Kafka, RabbitMQ, Spark, etc.): las decisiones se expresan como patrones y la tecnología es la misma en las dos implementaciones para que sean comparables.
 

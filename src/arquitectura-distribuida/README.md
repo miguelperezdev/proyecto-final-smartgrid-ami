@@ -30,7 +30,7 @@ Paquete base `co.edu.icesi.ami.distribuida`.
 | Observer | Publicador: `ingesta/ProcesadorEventos` → IceStorm. Observador y registro por zona: `aplicacion/NotificadorEstados`. Dashboards: callback bidireccional `clientes/DashboardCOD` |
 | MVC | Vista `DashboardCOD` y `resources/dashboard`; controlador `aplicacion/ControladorWeb`; modelo `ProcesadorEventos` y `RepositorioAMI` |
 | Proxy | `aplicacion/ApiGateway` ofrece la misma interfaz `IWebController` que el sujeto real `ControladorWeb`; protección (sesión y rol) y caché de indicadores (`cache_s`) |
-| Fork/Join | `analitica/CalculadorBalanceForkJoin`: una tarea por (mes, medidor) sobre `AlmacenColumnar` (`RecursiveAction`); leyendo de PostgreSQL, una por mes y bloque de transformadores (`RecursiveTask`) dentro de `MotorPerdidas` |
+| Master/Worker | Master: `analitica/MotorPerdidas` y `analitica/CoordinadorBalance` (N4) parten el año en tareas (mes × bloque de transformadores), las asignan por `ITaskAssign` y reciben por `IResultCollector`, con reasignación por plazo. Worker: `worker/WorkerPerdidas` (N6), con pool de hilos y lectura por `worker/LectorDataSet` (`IDataReader` de N3) o `worker/AlmacenColumnar` |
 | Producer + Thread pool | Simulador (`simulador-ami`) |
 
 ## Contrato
@@ -55,9 +55,9 @@ IceStorm --> NotificadorEstados (nodo 5) --callback oneway--> DashboardCOD (solo
 2. El ACK se envía después de guardar en la cola durable, no antes. Lo confirmado nunca se pierde.
 3. Entrega al menos una vez; los duplicados se absorben por idempotencia.
 4. Los eventos críticos van primero y se reintentan; lo que agota los reintentos queda en `mensajes-muertos`.
-5. El balance es el mismo cálculo que el monolito (`MAX - MIN` de la energía por medidor y mes, en Java). Difieren en el paralelismo y en la fuente: la distribuida usa una copia columnar derivada de PostgreSQL (`analitica.fuente`).
+5. El balance es el mismo cálculo que el monolito (`MAX - MIN` de la energía por medidor y mes, en Java). Difieren en el paralelismo y en la fuente: la distribuida reparte el cálculo entre Workers, que usan una copia columnar derivada de PostgreSQL (`worker.fuente`).
 6. La tabla histórica `lectura_historica` está particionada por mes (`lectura_historica_YYYY_MM`).
-7. Las tareas de Fork/Join no se coordinan entre sí; el `join` agrega por circuito.
+7. Las tareas de los Workers no se coordinan entre sí; el Master junta los resultados (mínimo y máximo por medidor y mes) y agrega por circuito.
 8. Sin valores fijos: todo sale de `config/arquitectura.yaml` y cualquier valor se sobrescribe con `AMI_<RUTA>` (por ejemplo `AMI_INGESTA_TIME_SERIES_STORE`).
 
 ## Construcción, pruebas y arranque

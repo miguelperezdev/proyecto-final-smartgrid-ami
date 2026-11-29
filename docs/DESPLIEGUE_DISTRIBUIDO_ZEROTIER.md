@@ -192,10 +192,10 @@ Si un puerto no conecta, hay firewall en la U y no se abre sin `sudo`: correr es
 ### 7.1 Pruebas unitarias (PORTATIL)
 
 ```bash
-cd src && gradle test        # 72 pruebas: monolito, simulador y distribuida
+cd src && gradle test        # 78 pruebas: 24 del monolito, 10 del simulador y 44 de la distribuida
 ```
 
-La distribuida cubre: cola durable (confirmar, recuperación tras reinicio, cola de muertos, plazo vencido), Fork/Join frente a resultado esperado y sin cambio con distinto paralelismo, almacén columnar idéntico al origen y rechazo de archivos truncados, autenticación y zonas, excepciones tipadas a través de Ice, nombres de evento de la terminal, acumulador de balance, validador contra la referencia, mapeo de eventos y lector de CSV.
+La distribuida cubre: cola durable (confirmar, recuperación tras reinicio, cola de muertos, plazo vencido), Master/Worker frente a resultado esperado, sin cambio con distinto número de Workers o tamaño de tarea con un Worker que rechaza tareas y reasignación por plazo si un Worker no responde, almacén columnar idéntico al origen y rechazo de archivos truncados, autenticación y zonas, excepciones tipadas a través de Ice, nombres de evento de la terminal, acumulador de balance, validador contra la referencia, mapeo de eventos y lector de CSV.
 
 ### 7.2 Balance anual y validación (Master y Workers)
 

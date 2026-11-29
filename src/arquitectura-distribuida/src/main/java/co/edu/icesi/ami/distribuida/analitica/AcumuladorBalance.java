@@ -69,26 +69,16 @@ public final class AcumuladorBalance {
 
     /** Incorpora el resultado que un Worker calculo para un medidor en un mes. */
     public void registrarRango(int anio, RangoMedidor r) {
-        registrar(anio, r.meterId, r.mes, r.min, r.max, r.filas, r.alarmasTamper);
-    }
-
-    /** Incorpora el resultado de una tarea del Fork/Join local (una hoja por medidor y mes). */
-    public void registrarRango(int anio, FuenteSegmentos.Rango r) {
-        registrar(anio, r.meterId(), r.mes(), r.min(), r.max(), r.filas(), r.alarmasTamper());
-    }
-
-    private void registrar(int anio, String meterId, int mes, double min, double max, long filasRango,
-                           int alarmasTamper) {
-        filas += filasRango;
-        int periodo = anio * 100 + mes;
-        Rango rango = rangos.computeIfAbsent(meterId, k -> new HashMap<>())
+        filas += r.filas;
+        int periodo = anio * 100 + r.mes;
+        Rango rango = rangos.computeIfAbsent(r.meterId, k -> new HashMap<>())
                 .computeIfAbsent(periodo, k -> new Rango());
-        rango.registrar(min);
-        rango.registrar(max);
-        if (alarmasTamper > 0) {
-            catalogo.medidor(meterId).ifPresent(m -> tamper
+        rango.registrar(r.min);
+        rango.registrar(r.max);
+        if (r.alarmasTamper > 0) {
+            catalogo.medidor(r.meterId).ifPresent(m -> tamper
                     .computeIfAbsent(m.transformerId(), k -> new HashMap<>())
-                    .merge(periodo, alarmasTamper, Integer::sum));
+                    .merge(periodo, r.alarmasTamper, Integer::sum));
         }
     }
 
