@@ -7,7 +7,8 @@ import java.util.Random;
 
 /**
  * Medidor o macromedidor simulado. Mantiene su energia acumulada para que las lecturas sean coherentes.
- * Cada dispositivo lo usa un solo hilo, asi que no necesita sincronizacion.
+ * Lo usa su hilo productor y, de vez en cuando, una terminal de campo que lo visita: por eso siguiente() es
+ * sincronizado (energia acumulada y timestamp creciente no se pueden mezclar entre hilos).
  */
 public final class DispositivoSimulado {
 
@@ -48,7 +49,7 @@ public final class DispositivoSimulado {
      * Genera la siguiente lectura. El timestamp es la hora real de envio, estrictamente creciente por dispositivo:
      * dos corridas distintas nunca repiten la clave (meter_id, timestamp), y un reintento conserva la suya.
      */
-    public Datagrama siguiente(Evento evento, long ahoraMs, Random azar) {
+    public synchronized Datagrama siguiente(Evento evento, long ahoraMs, Random azar) {
         long ts = Math.max(ahoraMs, ultimoTimestampMs + 1);
         ultimoTimestampMs = ts;
         double voltaje = voltajeNominal * (1 + azar.nextGaussian() * 0.01);

@@ -35,7 +35,10 @@ public record ConfiguracionSimulador(
         Map<String, String> propiedadesIce,
         boolean persistirCriticos,
         Path directorioEmisor,
-        int maxRechazos) {
+        int maxRechazos,
+        int terminales,
+        int terminalesIntervaloMs,
+        double terminalesProbabilidadTamper) {
 
     /** Eventos del contrato R12, con el nombre textual del contrato. */
     public enum Evento { NORMAL, VOLTAGE_DIP, OVERLOAD, LAST_GASP, TAMPER;
@@ -64,6 +67,7 @@ public record ConfiguracionSimulador(
         Map<String, Object> eve = mapa(raiz.get("eventos"));
         Map<String, Object> fia = mapa(raiz.get("fiabilidad"));
         Map<String, Object> met = mapa(raiz.get("metricas"));
+        Map<String, Object> ter = mapa(raiz.get("terminales"));
 
         Map<Evento, Double> probabilidades = new EnumMap<>(Evento.class);
         mapa(eve.get("probabilidades")).forEach((k, v) ->
@@ -103,7 +107,10 @@ public record ConfiguracionSimulador(
                 ice,
                 Boolean.parseBoolean(texto(fia, "persistir_criticos", "true")),
                 Path.of(texto(fia, "directorio_emisor", "datos/emisor")),
-                entero(fia, "max_rechazos", 3));
+                entero(fia, "max_rechazos", 3),
+                entero(ter, "cantidad", 0),
+                entero(ter, "intervalo_ms", 5000),
+                Double.parseDouble(texto(ter, "probabilidad_tamper", "0.2")));
     }
 
     @SuppressWarnings("unchecked")

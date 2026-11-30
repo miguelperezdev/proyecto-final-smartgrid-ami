@@ -28,6 +28,8 @@ public final class MetricasSimulador implements AutoCloseable {
     public final LongAdder llamadasFallidas = new LongAdder();
     public final LongAdder criticosEnviados = new LongAdder();
     public final LongAdder criticosConfirmados = new LongAdder();
+    /** Datagramas generados por las terminales de campo (ya incluidos en enviados). */
+    public final LongAdder reportesCampo = new LongAdder();
 
     /** Pendientes de corridas anteriores confirmados al arrancar, y los que quedan sin ACK al terminar. */
     public volatile int reenviados;
