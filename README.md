@@ -11,7 +11,7 @@ Refinamiento arquitectónico del sistema de operación, telemetría masiva y bal
 | Periodo | 2026-2 |
 | Profesores | Alejandro Muñoz Bravo · Alejandro Peñaranda Agudelo |
 | Universidad | Universidad Icesi — Facultad de Ingeniería, Diseño y Ciencias Aplicadas |
-| Integrantes | Danna Isabel Zambrano Sánchez (A00404131) · Miguel Perez (A00407054) · Daniel Nastul (A00407233) |
+| Integrantes | Danna Isabel Zambrano Sánchez (A00404131) · Miguel Perez (A00407054) · Daniel Nastul (A00407233) · Jose David Valdés Velasco (A00408018) |
 
 ## Estado del proyecto
 
@@ -244,5 +244,6 @@ La Sección 5 debe incluir: protocolo y entorno de pruebas, escenarios de carga 
 | Danna Isabel Zambrano Sánchez | A00404131 |
 | Miguel Perez | A00407054 |
 | Daniel Nastul | A00407233 |
+| Jose David Valdés Velasco | A00408018 |
 
 Universidad Icesi · Facultad de Ingeniería, Diseño y Ciencias Aplicadas · Departamento de Computación y Sistemas Inteligentes · 2026-2.
