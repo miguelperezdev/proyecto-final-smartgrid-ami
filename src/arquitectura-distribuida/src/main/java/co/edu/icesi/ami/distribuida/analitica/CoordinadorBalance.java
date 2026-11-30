@@ -28,6 +28,8 @@ import java.util.concurrent.atomic.AtomicInteger;
  * <ul>
  * <li><b>Reparto dinamico:</b> cada Worker tiene un despachador que le ofrece la siguiente tarea de la cola cuando
  *     tiene cupo; el Worker mas rapido hace mas tareas.</li>
+ * <li><b>Caida de un Worker:</b> mientras un Worker tiene el cupo lleno se comprueba su conexion; si no se puede
+ *     conectar, sus tareas en curso vuelven a la cola sin esperar el plazo.</li>
  * <li><b>Tolerancia a fallos:</b> una tarea sin resultado al vencer su plazo, o rechazada o fallida, vuelve a la cola
  *     (hasta {@code maxReintentos}) y la toma cualquier Worker.</li>
  * <li><b>Idempotencia:</b> el resultado de una tarea cuenta una sola vez aunque llegue repetido.</li>
@@ -39,6 +41,8 @@ public final class CoordinadorBalance {
 
     /** Sin que ningun Worker acepte ni entregue nada durante este tiempo, la corrida se da por fallida. */
     private static final long ESPERA_SIN_PROGRESO_MS = 30_000L;
+    /** Cada cuanto se comprueba la conexion con un Worker que tiene todo su cupo ocupado. */
+    private static final long INTERVALO_SONDEO_NS = 1_000_000_000L;
 
     public record Resultado(List<BalanceMensual> balances, List<BalanceCircuito> circuitos, long filasLeidas,
             long duracionMs, int workers, int tareas, int reintentos) {
@@ -77,6 +81,7 @@ public final class CoordinadorBalance {
         final Semaphore cupo;
         final Corrida corrida;
         int fallosSeguidos;
+        private long ultimoSondeoNs = System.nanoTime();
 
         Despachador(TrabajadorRemoto worker, Corrida corrida) {
             this.worker = worker;
@@ -89,6 +94,7 @@ public final class CoordinadorBalance {
             try {
                 while (!corrida.terminada) {
                     if (!cupo.tryAcquire(100, TimeUnit.MILLISECONDS)) {
+                        comprobarCaida();
                         continue;
                     }
                     TareaBalance tarea = corrida.pendientes.poll(100, TimeUnit.MILLISECONDS);
@@ -104,6 +110,26 @@ public final class CoordinadorBalance {
                 }
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
+            }
+        }
+
+        /** Con el cupo lleno no hay llamadas al Worker, asi que su caida solo se ve preguntando. */
+        private void comprobarCaida() {
+            long ahora = System.nanoTime();
+            if (ahora - ultimoSondeoNs < INTERVALO_SONDEO_NS) {
+                return;
+            }
+            ultimoSondeoNs = ahora;
+            if (worker.vivo() || corrida.terminada) {
+                return;
+            }
+            for (Vuelo v : corrida.enVuelo.values()) {
+                if (v.worker() == this && corrida.enVuelo.remove(v.tarea().numero, v)) {
+                    cupo.release();
+                    Log.error("Master: se perdio la conexion con %s; se reasigna la tarea %d", worker.nombre(),
+                            v.tarea().numero);
+                    reasignar(corrida, v.tarea(), "se perdio la conexion con el Worker");
+                }
             }
         }
 

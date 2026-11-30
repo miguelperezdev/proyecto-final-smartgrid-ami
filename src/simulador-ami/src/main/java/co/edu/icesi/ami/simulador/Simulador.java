@@ -4,6 +4,7 @@ import co.edu.icesi.ami.contrato.IRecepcionDatagramasPrx;
 import co.edu.icesi.ami.simulador.config.ConfiguracionSimulador;
 import co.edu.icesi.ami.simulador.dispositivos.CargadorTopologia;
 import co.edu.icesi.ami.simulador.dispositivos.DispositivoSimulado;
+import co.edu.icesi.ami.simulador.dispositivos.TerminalCampo;
 import co.edu.icesi.ami.simulador.eventos.SelectorEventos;
 import co.edu.icesi.ami.simulador.fiabilidad.IPersistEmisor;
 import co.edu.icesi.ami.simulador.fiabilidad.PersistirDatagramasEmisor;
@@ -16,6 +17,7 @@ import java.nio.file.Path;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -46,7 +48,7 @@ public final class Simulador {
         if (op.containsKey("ayuda")) {
             System.out.println("Uso: --config config/simulacion.yaml --target monolith|distributed [--modo nominal|rafaga]"
                     + " [--endpoint PROXY] [--duracion S] [--tasa DPS] [--hilos N] [--lote N] [--topologia CARPETA]"
-                    + " [--forzar-last-gasp N] [--forzar-tamper N] [--sin-persistencia] [--reenviar]");
+                    + " [--forzar-last-gasp N] [--forzar-tamper N] [--terminales N] [--sin-persistencia] [--reenviar]");
             return;
         }
         ConfiguracionSimulador cfg = ConfiguracionSimulador.cargar(Path.of(op.getOrDefault("config",
@@ -73,6 +75,12 @@ public final class Simulador {
         List<DispositivoSimulado> dispositivos = CargadorTopologia.cargar(topologia, cfg.maxTransformadores(),
                 cfg.incluirMacromedidores(), cfg.intervaloLecturaS(), azar);
         long macros = dispositivos.stream().filter(DispositivoSimulado::esMacromedidor).count();
+        int cantidadTerminales = Integer.parseInt(op.getOrDefault("terminales", String.valueOf(cfg.terminales())));
+        List<TerminalCampo> terminales = new ArrayList<>();
+        for (int i = 1; i <= cantidadTerminales; i++) {
+            terminales.add(new TerminalCampo("TC-" + i, dispositivos, cfg.terminalesProbabilidadTamper(),
+                    cfg.semilla() + 1000 + i));
+        }
 
         double tasa;
         int duracionS;
@@ -96,8 +104,9 @@ public final class Simulador {
         }
 
         String sello = target + "-" + modo + "-" + LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"));
-        log("Destino %s (%s) | modo %s | %d dispositivos (%d macromedidores) | %d hilos | lote %d | %.1f datagramas/s"
-                + " | %d s", target, endpoint, modo, dispositivos.size(), macros, hilos, lote, tasa, duracionS);
+        log("Destino %s (%s) | modo %s | %d dispositivos (%d macromedidores) | %d terminales de campo | %d hilos"
+                + " | lote %d | %.1f datagramas/s | %d s", target, endpoint, modo, dispositivos.size(), macros,
+                terminales.size(), hilos, lote, tasa, duracionS);
 
         InitializationData init = new InitializationData();
         init.properties = Util.createProperties();
@@ -140,7 +149,7 @@ public final class Simulador {
             }, cfg.intervaloReporteS(), cfg.intervaloReporteS(), TimeUnit.SECONDS);
 
             long t0 = System.nanoTime();
-            generador.ejecutar(inicioMs);
+            generador.ejecutar(inicioMs, terminales, cfg.terminalesIntervaloMs());
             double segundos = (System.nanoTime() - t0) / 1e9;
             reloj.shutdownNow();
 
@@ -149,6 +158,7 @@ public final class Simulador {
             contexto.put("modo", modo);
             contexto.put("dispositivos", dispositivos.size());
             contexto.put("hilos", hilos);
+            contexto.put("terminales", terminales.size());
             contexto.put("lote", lote);
             metricas.pendientesEmisor = diario == null ? 0 : diario.pendientes().size();
             contexto.put("tasa_objetivo_dps", String.format(Locale.ROOT, "%.1f", tasa));
@@ -165,6 +175,9 @@ public final class Simulador {
                     metricas.criticosEnviados.sum());
             log("latencia por llamada (us): p50 %d | p95 %d | p99 %d | max %d", p.get("p50"), p.get("p95"),
                     p.get("p99"), p.get("max"));
+            if (!terminales.isEmpty()) {
+                log("terminales de campo: %d reportes enviados (incluidos en los totales)", metricas.reportesCampo.sum());
+            }
             if (diario != null) {
                 long[] t = metricas.tiemposPersistencia();
                 log("emisor: guardar criticos antes de enviar p50 %d us, max %d us | pendientes sin ACK %d%s", t[0], t[1],

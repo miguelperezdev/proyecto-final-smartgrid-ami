@@ -1,6 +1,6 @@
 # Simulador AMI
 
-Generador de carga que emula de forma concurrente medidores inteligentes y macromedidores de transformador. Emite datagramas con el contrato R12 por **ZeroC Ice** (`IRecepcionDatagramas`) y dispara los eventos críticos del proyecto. Las terminales de campo están pendientes (ver la decisión P5 en `AGENTS.md`).
+Generador de carga que emula de forma concurrente medidores inteligentes, macromedidores de transformador y terminales portátiles de campo. Emite datagramas con el contrato R12 por **ZeroC Ice** (`IRecepcionDatagramas`) y dispara los eventos críticos del proyecto.
 
 ## Independencia de la implementación
 
@@ -12,7 +12,7 @@ El simulador solo se comunica por red y solo comparte con las implementaciones e
 |---|---|---|
 | Medidor inteligente | NORMAL, VOLTAGE_DIP, OVERLOAD, LAST_GASP, TAMPER | `medidores.csv` de la muestra |
 | Macromedidor de transformador | NORMAL, OVERLOAD | `macromedidor_id` de `transformadores.csv` |
-| Terminal de campo | NORMAL, TAMPER | Pendiente |
+| Terminal de campo | NORMAL, TAMPER | Visita medidores de clientes de la muestra; cada una tiene su hilo (`terminales` en el YAML) |
 
 Todos los `meter_id` salen de la topología real de la muestra, así que existen en la implementación destino. Con `anual_16_transformadores` son 128 medidores y 16 macromedidores.
 
@@ -53,6 +53,7 @@ java -jar $JAR --config config/simulacion.yaml --target distributed --modo rafag
 | `--duracion S`, `--tasa DPS`, `--hilos N`, `--lote N` | Sobrescriben el YAML |
 | `--topologia CARPETA` | Carpeta con `medidores.csv` y `transformadores.csv` |
 | `--forzar-last-gasp N`, `--forzar-tamper N` | Eventos críticos garantizados |
+| `--terminales N` | Número de terminales de campo (0 las apaga). Sus reportes se suman a la tasa pedida, van de uno en uno y usan la misma persistencia y reintentos |
 | `--reenviar` | Entrega los críticos pendientes del destino y termina (código 1 si queda alguno) |
 | `--sin-persistencia` | No guarda los críticos en el emisor |
 

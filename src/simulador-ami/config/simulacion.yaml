@@ -20,6 +20,14 @@ topologia:
 dispositivos:
   incluir_macromedidores: true
 
+# Terminales portatiles de campo: cada una visita un medidor de cliente cada intervalo_ms y reporta TAMPER
+# (con esta probabilidad) o NORMAL por la misma interfaz que los medidores. Su trafico se suma a la tasa pedida.
+# --terminales N lo cambia; 0 las apaga.
+terminales:
+  cantidad: 2
+  intervalo_ms: 5000
+  probabilidad_tamper: 0.2
+
 trafico:
   hilos: 8
   # Datagramas por llamada Ice. 1 = enviar(); mas de 1 = enviarLote().

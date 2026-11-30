@@ -164,7 +164,7 @@ def resumir_ingesta(det: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame(filas).sort_values("_orden").drop(columns="_orden")
 
 
-def resumir_balance(det: pd.DataFrame) -> pd.DataFrame:
+def resumir_balance(det: pd.DataFrame, lecturas: int) -> pd.DataFrame:
     bal = det[det["escenario"] == "balance"]
     filas = []
     for target, g in bal.groupby("target", sort=False):
@@ -176,12 +176,16 @@ def resumir_balance(det: pd.DataFrame) -> pd.DataFrame:
             # 20 veces mas; la mediana y el rango lo dejan a la vista en vez de esconderlo en la desviacion.
             "Mediana (s)": f"{g['balance_s'].median():.1f}",
             "Mín – máx (s)": f"{g['balance_s'].min():.1f} – {g['balance_s'].max():.1f}",
-            "Filas/s (151.372.800 filas)": media_sd(151_372_800 / g["balance_s"], 0),
+            f"Filas/s ({miles(lecturas)} filas)": media_sd(lecturas / g["balance_s"], 0),
             "CPU prom. (%)": media_sd(g.get("cpu_prom_pct", pd.Series(dtype=float))),
             "CPU pico (%)": media_sd(g.get("cpu_pico_pct", pd.Series(dtype=float))),
             "Carga antes": media_sd(g["carga_antes"], 2),
         })
     return pd.DataFrame(filas)
+
+
+def miles(n: int) -> str:
+    return f"{n:,}".replace(",", ".")
 
 
 # ------------------------------------------------------------------ graficas
@@ -306,7 +310,7 @@ def grafica_concurrencia(det: pd.DataFrame, salida: Path) -> None:
     plt.close(fig)
 
 
-def grafica_balance(det: pd.DataFrame, salida: Path) -> None:
+def grafica_balance(det: pd.DataFrame, salida: Path, lecturas: int) -> None:
     """Mediana con el rango min-max: la primera corrida con la cache de paginas fria es mucho mas lenta y una media
     con desviacion la esconderia (o daria una barra de error bajo cero). Escala log: van de 1 s a 3 min."""
     if "balance_s" not in det:
@@ -326,7 +330,7 @@ def grafica_balance(det: pd.DataFrame, salida: Path) -> None:
         ax.annotate(f"{fila['median']:.1f} s\n{rango} (n={int(fila['count'])})",
                     (b.get_x() + b.get_width() / 2, fila["max"]),
                     textcoords="offset points", xytext=(0, 5), ha="center", fontsize=8, color=TEXTO)
-    ejes_limpios(ax, "Análisis anual: balance de 151.372.800 lecturas", "",
+    ejes_limpios(ax, f"Análisis anual: balance de {miles(lecturas)} lecturas", "",
                  "Segundos, mediana y mín–máx (log)")
     ax.set_yscale("log")
     ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v:g}".replace(".", ",")))
@@ -387,6 +391,8 @@ def main() -> int:
     ap.add_argument("--salida", type=Path, default=Path("analisis-experimentos"))
     ap.add_argument("--carga-fin-max", type=float, default=3.0,
                     help="carga al terminar a partir de la cual una corrida se excluye (por defecto 3)")
+    ap.add_argument("--lecturas", type=int, default=151_372_800,
+                    help="filas del historico del balance (muestra: 151372800; dataset completo: 756864000)")
     args = ap.parse_args()
 
     det = pd.concat([leer_corridas(c) for c in args.carpetas], ignore_index=True)
@@ -407,7 +413,7 @@ def main() -> int:
     det = det[~contaminada]
 
     ingesta = resumir_ingesta(det)
-    balance = resumir_balance(det)
+    balance = resumir_balance(det, args.lecturas)
     for nombre, tabla in [("resumen-ingesta", ingesta), ("resumen-balance", balance)]:
         if not tabla.empty:
             tabla.to_csv(args.salida / f"{nombre}.csv", index=False)
@@ -417,7 +423,7 @@ def main() -> int:
     grafica_throughput(det, args.salida)
     grafica_latencia(det, args.salida)
     grafica_concurrencia(det, args.salida)
-    grafica_balance(det, args.salida)
+    grafica_balance(det, args.salida, args.lecturas)
     grafica_fallo(det, args.salida)
     print(f"Tablas y graficas en {args.salida}")
     return 0

@@ -6,7 +6,7 @@
 # Uso: scripts/faltantes-experimento.sh <etiqueta> <desde AAAAMMDD-HHMMSS> <escenarios separados por coma> [repeticiones]
 #   scripts/faltantes-experimento.sh distribuida-4pc 20261128-005709 nominal,rafaga,concurrencia,criticos,fallo,balance
 # Imprime los escenarios incompletos separados por coma (nada si esta completo) y, por stderr, el detalle.
-# Variables: AMI_HOME, AMI_EXP_CARGA_FIN_MAX (por defecto 3).
+# Variables: AMI_HOME, AMI_EXP_CARGA_FIN_MAX (por defecto 3), AMI_DISPOSITIVOS (144 en la muestra, 720 completo).
 set -euo pipefail
 AMI_HOME="${AMI_HOME:-$HOME/ami_miguel}"
 ETIQUETA="${1:?etiqueta}"; DESDE="${2:?desde}"; ESCENARIOS="${3:?escenarios}"; REPS="${4:-3}"
@@ -15,7 +15,7 @@ CARGA_FIN_MAX="${AMI_EXP_CARGA_FIN_MAX:-3}"
 # Parametros que produce correr-experimento.sh para cada escenario.
 parametros() {
   case "$1" in
-    nominal)      echo "144dps" ;;
+    nominal)      echo "${AMI_DISPOSITIVOS:-144}dps" ;;
     rafaga)       echo "100dps 500dps 1000dps 5000dps" ;;
     concurrencia) echo "8hilos 32hilos 64hilos" ;;
     criticos)     echo "500dps" ;;

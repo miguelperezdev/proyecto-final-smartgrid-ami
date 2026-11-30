@@ -162,6 +162,39 @@ class CoordinadorBalanceTest {
     }
 
     @Test
+    void siUnWorkerSeCaeSusTareasSeReasignanSinEsperarElPlazo() {
+        CoordinadorBalance[] c = new CoordinadorBalance[1];
+        AtomicInteger aceptadas = new AtomicInteger();
+        TrabajadorRemoto caido = new TrabajadorRemoto() {
+            @Override
+            public String nombre() {
+                return "caido";
+            }
+
+            @Override
+            public boolean asignar(TareaBalance tarea) {
+                if (aceptadas.get() >= 2) {
+                    throw new IllegalStateException("conexion rechazada");
+                }
+                aceptadas.incrementAndGet();
+                return true; // acepta dos tareas y se cae sin entregarlas
+            }
+
+            @Override
+            public boolean vivo() {
+                return aceptadas.get() < 2;
+            }
+        };
+        // Plazo de 10 minutos: si la corrida dependiera de el, la prueba no terminaria a tiempo.
+        c[0] = new CoordinadorBalance(Fixtures.catalogo(), new ClasificacionPorUmbral(8.0),
+                List.of(caido, worker("bueno", c, lector())), 0, 2, 600_000, 3);
+        CoordinadorBalance.Resultado r = org.junit.jupiter.api.Assertions.assertTimeoutPreemptively(
+                java.time.Duration.ofSeconds(15), () -> c[0].ejecutar(1, 2025));
+        assertEquals(24, r.balances().size());
+        assertEquals(aceptadas.get(), r.reintentos());
+    }
+
+    @Test
     void unResultadoRepetidoNoSeCuentaDosVeces() {
         CoordinadorBalance[] c = new CoordinadorBalance[1];
         WorkerPerdidas w = new WorkerPerdidas("dup", anio -> lector(), 2);

@@ -6,6 +6,7 @@ import co.edu.icesi.ami.contrato.IRecepcionDatagramasPrx;
 import co.edu.icesi.ami.contrato.ResultadoAck;
 import co.edu.icesi.ami.simulador.config.ConfiguracionSimulador.Evento;
 import co.edu.icesi.ami.simulador.dispositivos.DispositivoSimulado;
+import co.edu.icesi.ami.simulador.dispositivos.TerminalCampo;
 import co.edu.icesi.ami.simulador.eventos.SelectorEventos;
 import co.edu.icesi.ami.simulador.fiabilidad.IPersistEmisor;
 import co.edu.icesi.ami.simulador.metricas.MetricasSimulador;
@@ -52,6 +53,14 @@ public final class GeneradorCarga {
     }
 
     public void ejecutar(long inicioMs) throws InterruptedException {
+        ejecutar(inicioMs, List.of(), 0);
+    }
+
+    /** Igual que ejecutar(inicioMs) y, ademas, un hilo por terminal de campo que reporta cada intervaloMs. */
+    public void ejecutar(long inicioMs, List<TerminalCampo> terminales, int intervaloMs) throws InterruptedException {
+        if (!terminales.isEmpty() && intervaloMs <= 0) {
+            throw new IllegalArgumentException("terminales.intervalo_ms debe ser mayor que 0");
+        }
         int hilos = Math.min(p.hilos(), dispositivos.size());
         List<List<DispositivoSimulado>> grupos = new ArrayList<>();
         for (int i = 0; i < hilos; i++) {
@@ -67,8 +76,31 @@ public final class GeneradorCarga {
             Random azar = new Random(p.semilla() + i);
             pool.submit(() -> producir(grupo, azar, p.tasaTotalDps() / hilos, finMs));
         }
+        ExecutorService campo = terminales.isEmpty() ? null
+                : Executors.newFixedThreadPool(terminales.size(), r -> new Thread(r, "terminal-campo"));
+        for (TerminalCampo t : terminales) {
+            campo.submit(() -> visitar(t, intervaloMs, finMs));
+        }
         pool.shutdown();
         pool.awaitTermination(p.duracionMs() + 600_000, TimeUnit.MILLISECONDS);
+        if (campo != null) {
+            campo.shutdown();
+            campo.awaitTermination(p.duracionMs() + 600_000, TimeUnit.MILLISECONDS);
+        }
+    }
+
+    private void visitar(TerminalCampo terminal, int intervaloMs, long finMs) {
+        try {
+            while (System.currentTimeMillis() < finMs && !Thread.currentThread().isInterrupted()) {
+                Datagrama reporte = terminal.reportar(System.currentTimeMillis());
+                metricas.reportesCampo.increment();
+                enviar(new Datagrama[] {reporte});
+                long falta = finMs - System.currentTimeMillis();
+                LockSupport.parkNanos(Math.max(0, Math.min(intervaloMs, falta)) * 1_000_000L);
+            }
+        } catch (RuntimeException e) {
+            System.err.println("Terminal " + terminal.id() + " detenida: " + e);
+        }
     }
 
     private void producir(List<DispositivoSimulado> grupo, Random azar, double tasaHilo, long finMs) {
