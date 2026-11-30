@@ -76,7 +76,6 @@ Cifras y justificación: `docs/RENDIMIENTO.md`.
 |---|---|
 | `src/arquitectura-distribuida/README.md`, `src/README.md`, `src/arquitectura-distribuida/config/arquitectura.yaml` | Reescritos con el diagrama del PDF (5 nodos, puertos 10100, 10200, 10300, 10443) |
 | `AGENTS.md` (D9, D13, P7) | Actualizado: P7 resuelta (IceStorm real + cola durable propia) y estado de F9 |
-| `CAMBIOS_DEPLOYMENT_PROYECTO_FINAL.md` | **Obsoleto** respecto al PDF vigente (describe otra versión de 5 nodos con Fork/Join en "Analítica", puertos 9000/10000/10001 y `BusEventosAMI`). Se dejó un aviso al inicio; si se conserva para el informe, rehacerlo con las secciones 1 y 2 de este documento |
 | `README.md` raíz (esquema de arquitectura, tabla de patrones, estado, sección 6) | Actualizar con los nodos N1 a N5 y los puertos del PDF |
 | `docs/diagramas/deployment/Deployment_5_nodos_patrones.png` y los diagramas de la carpeta `borradores` | Versión anterior; usar únicamente `Deployment proyecto.pdf` (o el `.vpp`) como fuente |
 
