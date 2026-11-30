@@ -1,6 +1,6 @@
 # Arquitectura distribuida
 
-Implementación del Deployment UML 2.5 de 5 nodos (`docs/diagramas/deployment/Deployment proyecto.pdf`, modelo editable `model/DeploymentProyecto.vpp`) sobre **ZeroC Ice 3.7.10**. El Broker es **IceStorm** (corre bajo IceBox, como indica el diagrama); las colas durables son un servicio propio (`MessageQueue`). Todo sale en un solo jar con un comando por nodo y por cliente.
+Implementación del Deployment UML 2.5 de 5 nodos (`docs/diagramas/deployment/Deployment proyecto.pdf`, modelo editable `docs/diagramas/deployment/DeploymentProyecto.vpp`) sobre **ZeroC Ice 3.7.10**. El Broker es **IceStorm** (corre bajo IceBox, como indica el diagrama); las colas durables son un servicio propio (`MessageQueue`). Todo sale en un solo jar con un comando por nodo y por cliente.
 
 **Estado:** implementada y verificada en el portátil (ver "Resultados medidos"). Falta correrla en las PC de la U (`docs/DESPLIEGUE_DISTRIBUIDO_ZEROTIER.md`). Lo que se hizo y no está en el diagrama, y cómo corregir el diagrama, está en `docs/CAMBIOS_AL_DEPLOYMENT.md`.
 

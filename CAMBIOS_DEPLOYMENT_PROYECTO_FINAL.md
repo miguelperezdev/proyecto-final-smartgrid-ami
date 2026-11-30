@@ -1,6 +1,6 @@
 # Proyecto Final Smart Grid AMI: cambios al Deployment y patrones
 
-> **AVISO (2026-11-20): documento obsoleto respecto al diagrama vigente.** Describe una versión anterior del Deployment (Fork/Join en el nodo de analítica, `BusEventosAMI` propio, puertos 9000, 10000 y 10001). La fuente de verdad es `docs/diagramas/deployment/Deployment proyecto.pdf` (modelo `model/DeploymentProyecto.vpp`): 5 nodos con IceStorm bajo IceBox, `MessageQueue`, `MotorPerdidas` y `APIGateway`, y puertos SSL 10443 y TCP 10100, 10200 y 10300. Ver `docs/CAMBIOS_AL_DEPLOYMENT.md` para lo implementado y lo que falta en el diagrama.
+> **AVISO (2026-11-20): documento obsoleto respecto al diagrama vigente.** Describe una versión anterior del Deployment (Fork/Join en el nodo de analítica, `BusEventosAMI` propio, puertos 9000, 10000 y 10001). La fuente de verdad es `docs/diagramas/deployment/Deployment proyecto.pdf` (modelo `docs/diagramas/deployment/DeploymentProyecto.vpp`): 5 nodos con IceStorm bajo IceBox, `MessageQueue`, `MotorPerdidas` y `APIGateway`, y puertos SSL 10443 y TCP 10100, 10200 y 10300. Ver `docs/CAMBIOS_AL_DEPLOYMENT.md` para lo implementado y lo que falta en el diagrama.
 
 
 **Para:** el equipo (Danna, Miguel, Daniel, Jose David)

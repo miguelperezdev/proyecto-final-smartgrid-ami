@@ -41,7 +41,7 @@ El COD de Cali opera una red AMI que recibe telemetría de medidores inteligente
 
 ## Arquitectura
 
-Arquitectura distribuida refinada: Deployment UML 2.5 de **5 nodos** (`docs/diagramas/deployment/Deployment proyecto.pdf`, modelo `model/DeploymentProyecto.vpp`). Todo el middleware es **ZeroC Ice 3.7**; el Broker es **IceStorm** bajo IceBox y las colas durables son un servicio propio (`MessageQueue`). Lo implementado y lo que el diagrama aún debe reflejar está en `docs/CAMBIOS_AL_DEPLOYMENT.md`.
+Arquitectura distribuida refinada: Deployment UML 2.5 de **5 nodos** (`docs/diagramas/deployment/Deployment proyecto.pdf`, modelo `docs/diagramas/deployment/DeploymentProyecto.vpp`). Todo el middleware es **ZeroC Ice 3.7**; el Broker es **IceStorm** bajo IceBox y las colas durables son un servicio propio (`MessageQueue`). Lo implementado y lo que el diagrama aún debe reflejar está en `docs/CAMBIOS_AL_DEPLOYMENT.md`.
 
 ```text
 [N1] Borde AMI (SISD)       SimuladorAMI (medidores, macromedidores, terminales)
