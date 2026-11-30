@@ -144,9 +144,18 @@ corrida() {
 # ---------------------------------------------------------------- escenarios
 ENDPOINT_EFECTIVO="${ENDPOINT:-$(awk -v t="$TARGET" '$1 == t":" {sub(/^[^"]*"/, ""); sub(/".*$/, ""); print}' "$SIM/config/simulacion.yaml")}"
 
+# Dispositivos de la topologia (medidores de clientes + un macromedidor por transformador): en el modo nominal cada
+# uno envia una vez por segundo, asi que tambien es la tasa que etiqueta la corrida (144 en la muestra, 720 completo).
+contar_dispositivos() {
+  local m t
+  m=$(grep -c . "$TOPOLOGIA/medidores.csv"); t=$(grep -c . "$TOPOLOGIA/transformadores.csv")
+  echo $(( m - 1 + t - 1 ))
+}
+
 nominal() {
+  local n; n="$(contar_dispositivos)"
   for r in $(seq 1 "$REPETICIONES"); do
-    corrida nominal 144dps "$r" -- --modo nominal --duracion "$DURACION"
+    corrida nominal "${n}dps" "$r" -- --modo nominal --duracion "$DURACION"
   done
 }
 
