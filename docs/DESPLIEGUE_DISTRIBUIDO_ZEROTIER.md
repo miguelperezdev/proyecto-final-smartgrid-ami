@@ -352,6 +352,6 @@ El protocolo completo (sección 7.4) se corrió con la base recién limpiada. Re
 | Latencia p95 con 64 emisores | 902 ms | 157 ms |
 | Críticos confirmados (ráfaga de 500/s) | 312 de 312 | 320 de 320 |
 | Fallo inducido de 10 s: missing rate | 0,43 | 0,40 |
-| Balance anual de 151.372.800 lecturas | 187,8 ± 4,0 s | Pendiente (Master/Worker) |
+| Balance anual de 151.372.800 lecturas | 187,8 ± 4,0 s | 0,9 ± 0,1 s (Master/Worker, almacén columnar) |
 
 El monolito se midió el 29 (33 de 33 corridas limpias). Como la máquina estuvo saturada por otros equipos esa tarde, el tiempo real de la distribuida combina sus corridas limpias del 28 y del 29, con el mismo código de ingesta y el mismo simulador (justificación en la sección 2.1 del informe).

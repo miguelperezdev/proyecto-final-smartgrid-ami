@@ -1,6 +1,6 @@
 # Validación experimental: monolito base frente a arquitectura distribuida (2026-11-29)
 
-> **Estado:** tiempo real completo para las dos implementaciones. **Pendiente: el balance anual de la distribuida** (3 corridas de menos de 2 s con Master/Worker), que espera a que la máquina se libere. Las celdas marcadas **PENDIENTE** se completan con esas corridas.
+> **Estado:** completo. Monolito: 33 de 33 corridas limpias. Distribuida: protocolo completo con corridas limpias del 28 y del 29 de noviembre (sección 2.1), y balance anual con Master/Worker medido el 29 (3 de 4 corridas limpias).
 
 Responde al punto 6 de la Fase 4 del enunciado: someter a las dos implementaciones, en las mismas condiciones de hardware y red, a ráfagas concurrentes de datagramas en tiempo real y al procesamiento analítico del año histórico, y medir, graficar y analizar latencia, throughput, fiabilidad (*success rate* frente a *missing rate*) y tiempo y recursos del balance energético anual.
 
@@ -29,7 +29,7 @@ El simulador, el contrato R12, la muestra de datos y el criterio del balance (`M
 | Simulador | `simulador-ami` con la topología de esa muestra; la misma versión para los dos destinos |
 | Base de datos | Verificada sin conexiones ajenas, bloqueada, respaldada y limpiada antes de la tanda (tiempo real y alarmas en 0) |
 | Aislamiento | **Una implementación a la vez**: la otra se detuvo durante toda la medición |
-| Fechas | Monolito: 2026-11-29, 14:38 a 15:36. Distribuida, tiempo real: 2026-11-28 (protocolo completo, 08:44 a 09:32, y fallos de 11:35) más las corridas limpias del 29 (desde las 15:36). Distribuida, balance: 2026-11-29, **PENDIENTE** (ver sección 2.1) |
+| Fechas | Monolito: 2026-11-29, 14:38 a 15:36. Distribuida, tiempo real: 2026-11-28 (protocolo completo, 08:44 a 09:32, y fallos de 11:35) más las corridas limpias del 29 (desde las 15:36). Distribuida, balance: 2026-11-29, 20:28 a 20:32 |
 
 ### 2.1 Por qué la distribuida combina el 28 y el 29
 
@@ -96,12 +96,12 @@ Guion: `src/simulador-ami/scripts/correr-experimento.sh`, igual para las dos imp
 
 ### 4.2 Distribuida en 1 PC
 
-Corridas limpias del 28 y del 29 (n por fila). Se excluyeron 4: tres del 29 con carga alta durante la corrida y un fallo del 28 cuyo corte cayó fuera de la corrida (`excluidas.csv`).
+Corridas limpias del 28 y del 29 (n por fila). Se excluyeron 5: cuatro del 29 con carga alta durante la corrida (tres de ingesta y un balance) y un fallo del 28 cuyo corte cayó fuera de la corrida (`excluidas.csv`).
 
 | Escenario | Parámetro | n | Tasa pedida | Throughput (dps) | Success rate | Missing rate | p50 (ms) | p95 (ms) | p99 (ms) | Críticos confirmados |
 |---|---|---|---|---|---|---|---|---|---|---|
 | Nominal | 144 dispositivos | 5 | 144 | 127,1 ± 11,1 | 1,0000 | 0,0000 | 56,7 | 93,9 | 158,3 | 10 de 10 |
-| Ráfaga | 100/s | 6 | 100 | 97,6 ± 1,9 | 1,0000 | 0,0000 | 55,8 | 102,6 | 188,7 | 12 de 12 |
+| Ráfaga | 100/s | 7 | 100 | 97,3 ± 1,9 | 1,0000 | 0,0000 | 56,3 | 105,1 | 196,6 | 14 de 14 |
 | Ráfaga | 500/s | 6 | 500 | 124,5 ± 13,8 | 1,0000 | 0,0000 | 58,6 | 100,1 | 171,1 | 12 de 12 |
 | Ráfaga | 1.000/s | 5 | 1.000 | 131,1 ± 43,3 | 1,0000 | 0,0000 | 57,0 | 143,3 | 257,8 | 9 de 9 |
 | Ráfaga | 5.000/s | 3 | 5.000 | 180,0 ± 0,7 | 1,0000 | 0,0000 | 39,9 | 78,7 | 132,4 | 9 de 9 |
@@ -152,9 +152,24 @@ La misma implementación, en la misma máquina y con el mismo criterio, da cifra
 | Implementación | n | Duración (s) | Mediana (s) | Mín – máx (s) | Filas por segundo | CPU promedio | CPU pico |
 |---|---|---|---|---|---|---|---|
 | Monolito | 3 | **187,8 ± 4,0** | 186,2 | 184,9 – 192,3 | 806.191 | 15,2 % | 30,0 % |
-| Distribuida (Master/Worker, 2 Workers) | **PENDIENTE** (3 corridas en espera de calma) | | | | | | |
+| Distribuida (Master/Worker, 2 Workers) | 3 | **0,9 ± 0,1** | 0,9 | 0,8 – 1,0 | 174.396.209 | — (*) | — (*) |
 
 El 15 % de CPU promedio en una máquina de 8 núcleos equivale a poco más de **un núcleo**: el monolito recorre el año con un solo hilo y espera al disco.
+
+![Balance anual: monolito frente a distribuida (escala logarítmica)](balance-anual.png)
+
+(*) `vmstat` muestrea cada segundo y la corrida de la distribuida dura menos de uno: no alcanza a registrar CPU.
+
+Detalle de la distribuida (tiempo del comando completo, que incluye arrancar la JVM del cliente, y tiempo de cálculo que informa el Master):
+
+| Corrida | Comando | Cálculo en el Master | Estado |
+|---|---|---|---|
+| r1 (20:28) | 17,9 s | 14,7 s | Excluida: carga alta durante la corrida y caché fría (ver abajo) |
+| r2 (20:29) | 0,87 s | 0,27 s | Limpia |
+| r3 (20:30) | 0,78 s | 0,21 s | Limpia |
+| r1 de reposición (20:32) | 0,98 s | 0,41 s | Limpia |
+
+**Caché fría.** La corrida excluida tardó 17,9 s porque, tras cinco horas de lectura intensa de disco por otros equipos, el sistema operativo había desalojado de memoria el almacén columnar de los Workers: la primera tarea de un Worker tardó 9,2 s en lugar de 0,12 s. Con el almacén ya en memoria, las corridas siguientes bajan a menos de 1 s. No entra en las cifras, pero muestra que el tiempo de la distribuida depende de que la copia columnar quepa y permanezca en memoria.
 
 ### 5.2 Balance energético anual obtenido
 
@@ -214,7 +229,8 @@ Lectura: los valores se agrupan en dos bandas, de 3,0 a 3,6 % (pérdidas técnic
 7. **La distribuida escala con la concurrencia y el monolito no.** Con 32 y 64 emisores simultáneos la distribuida confirma 619 y 643 datagramas por segundo, 6,2 y 6,5 veces más que el monolito, con un p95 de 92 y 157 ms frente a 456 y 902 ms. La diferencia la explican la cola durable (el ACK no espera a PostgreSQL), la confirmación en grupo (un `fsync` atiende a varios mensajes en espera) y los `IngestWorker` que persisten en paralelo. Es el driver de escalabilidad y rendimiento resuelto por Asynchronous Queuing, Reliable Messaging y Competing Consumers.
 8. **Con pocos emisores la ventaja es menor.** Con 8 emisores la distribuida confirma 168 dps frente a 101 (1,7 veces): cada hilo del simulador espera su ACK antes de enviar el siguiente, así que con poca concurrencia las dos quedan limitadas por la ida y vuelta, no por el servidor.
 9. **En operación normal las dos son fiables:** success rate de 1,0 en todas las ráfagas y el 100 % de los críticos confirmados (312 de 312 y 320 de 320). El monolito solo empieza a perder (0,8 %) con 64 emisores, por plazos vencidos.
-10. **PENDIENTE:** aceleración del balance anual con Master/Worker frente a los 187,8 s del monolito.
+10. **El balance anual pasa de 187,8 s a 0,9 s (unas 209 veces menos), con el mismo resultado.** La mayor parte de la mejora viene del **formato de datos**, no del patrón: cada Worker recorre una copia columnar del histórico mapeada en memoria en lugar de transferir 151 millones de filas por JDBC. En el portátil, con un solo hilo, ese cambio llevó el balance de 57,9 s a 0,22 s (`docs/RENDIMIENTO.md`). El Master/Worker aporta el reparto de las 12 tareas mensuales entre procesos (0 reasignaciones en las corridas limpias) y la tolerancia a un Worker caído, más que velocidad en este volumen. Conviene presentarlo así en la sustentación: el monolito también mejoraría con un almacén columnar, y la copia se construye una vez tras cada importación (93 s en la `205m05`).
+11. **Síntesis frente a los drivers.** La distribuida cumple mejor el driver de **escalabilidad y rendimiento** (6,5 veces más throughput con 64 emisores, 209 veces menos tiempo de análisis) y el de **fiabilidad** en lo que confirma (lo confirmado no se pierde y el atraso se recupera al doble de velocidad). Las dos tienen la misma **corrección** (192/192). El costo es la complejidad: 7 procesos frente a 1, un almacén derivado que hay que reconstruir tras cada carga y más puntos de fallo que operar.
 
 ## 7. Limitaciones
 
@@ -222,13 +238,14 @@ Lectura: los valores se agrupan en dos bandas, de 3,0 a 3,6 % (pérdidas técnic
 - La distribuida se midió en tiempo real el 28 de noviembre y el monolito el 29 (sección 2.1). Se compensó con la comprobación de código, simulador y reproducibilidad, pero no es una medición simultánea.
 - Simulador, servidor y base en la misma PC: la red es `localhost` y no se mide el efecto de ZeroTier ni de una LAN.
 - El disco mecánico domina el costo de cada `COMMIT` y `fsync`: con un SSD las cifras absolutas cambian, aunque el orden de las implementaciones debería mantenerse.
+- El tiempo de la distribuida depende de tener el almacén columnar en memoria (1,3 GB): con la caché fría una corrida tardó 17,9 s (sección 5.1).
 - La muestra es de 16 transformadores (151 millones de lecturas), no los 80 del dataset completo (757 millones).
 
 ## 8. Rastreo de las cifras
 
 | Cifra | Fuente |
 |---|---|
-| Corridas, estados y exclusiones | `~/ami_miguel/experimentos/`: `20261129-143831-monolith`, `20261128-084428-distribuida-1pc` (analizada sin el balance), `20261128-113500-distribuida-1pc`, `20261129-153614-distribuida-1pc` y, para la reproducibilidad, `20261128-083108-monolith`. Copias en `data/raw/experimentos/`, no versionadas |
+| Corridas, estados y exclusiones | `~/ami_miguel/experimentos/`: `20261129-143831-monolith`, `20261128-084428-distribuida-1pc` (analizada sin el balance), `20261128-113500-distribuida-1pc`, `20261129-153614-distribuida-1pc`, `20261129-201152-distribuida-1pc` y `20261129-203113-distribuida-1pc` (balance), `20261129-203012-distribuida-1pc` (una ráfaga adicional) y, para la reproducibilidad, `20261128-083108-monolith`. Copias en `data/raw/experimentos/`, no versionadas |
 | Tablas de ingesta y balance | `resumen-ingesta.csv`, `resumen-balance.csv` y `corridas-detalle.csv` de esta carpeta (generados por `analizar_experimentos.py`) |
 | Balance energético | Tablas `balance_mensual` y `balance_circuito` de `ami_monolito` (corrida 4) y `ami_series` (última corrida) |
 | Validación 192/192 | `resultados/validacion-corrida-*.csv` del monolito y `resultados/validacion-distribuida-corrida-*.csv` |

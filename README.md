@@ -25,7 +25,7 @@ Refinamiento arquitectónico del sistema de operación, telemetría masiva y bal
 | Simulador concurrente de dispositivos AMI (`src/simulador-ami`) | Medidores y macromedidores implementados; la terminal de campo es un cliente aparte de la distribuida (`terminal`) |
 | Análisis del año de mediciones y detección de pérdidas | Monolito (secuencial) y distribuida (Master/Worker), ambos validados 192/192 |
 | Consola de monitoreo en tiempo real | Monolito por polling; distribuida por Observer (IceStorm y callback al dashboard) |
-| Validación experimental comparativa | Tiempo real completo y balance energético en [`docs/experimentos/comparacion-20261129/`](docs/experimentos/comparacion-20261129/README.md); falta el tiempo del balance de la distribuida (Master/Worker) |
+| Validación experimental comparativa | Completada: protocolo, tablas, gráficas, balance energético y conclusiones en [`docs/experimentos/comparacion-20261129/`](docs/experimentos/comparacion-20261129/README.md) |
 | Informe en PDF | Generado; se actualiza con cada cambio |
 
 ## Descripción del sistema
