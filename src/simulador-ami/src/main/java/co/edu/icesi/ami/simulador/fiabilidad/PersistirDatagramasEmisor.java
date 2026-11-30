@@ -107,10 +107,17 @@ public final class PersistirDatagramasEmisor implements IPersistEmisor {
         sincronizarCarpeta();
     }
 
-    /** Sin esto, tras un corte de energia podria no existir la entrada del archivo recien creado. */
+    /**
+     * Sin esto, tras un corte de energia podria no existir la entrada del archivo recien creado. Windows no deja
+     * abrir una carpeta como canal, asi que alli se omite; en los demas sistemas el error se propaga.
+     */
     private void sincronizarCarpeta() throws IOException {
         try (FileChannel carpeta = FileChannel.open(archivo.getParent(), StandardOpenOption.READ)) {
             carpeta.force(true);
+        } catch (IOException e) {
+            if (!System.getProperty("os.name", "").startsWith("Windows")) {
+                throw e;
+            }
         }
     }
 
