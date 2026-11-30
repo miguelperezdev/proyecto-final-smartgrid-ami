@@ -21,11 +21,11 @@ Refinamiento arquitectónico del sistema de operación, telemetría masiva y bal
 | Fase 2. Estilos y patrones arquitectónicos | Completada |
 | Fase 3. Diagramas UML 2.5 (CUC y Deployment) | Completada; ajustes finales del Deployment en `docs/CAMBIOS_AL_DEPLOYMENT.md` |
 | Fase 4. Implementación monolítica (`src/monolito-base`) | Implementada y validada contra la referencia (enero, 80 transformadores) |
-| Fase 4. Implementación distribuida (`src/arquitectura-distribuida`) | Implementada y validada en el portátil (balance 192/192, ingesta, Observer, SSL); falta el despliegue en la U |
+| Fase 4. Implementación distribuida (`src/arquitectura-distribuida`) | Implementada, desplegada en la U (`205m05`) con Master/Worker y validada 192/192 |
 | Simulador concurrente de dispositivos AMI (`src/simulador-ami`) | Medidores y macromedidores implementados; la terminal de campo es un cliente aparte de la distribuida (`terminal`) |
 | Análisis del año de mediciones y detección de pérdidas | Monolito (secuencial) y distribuida (Master/Worker), ambos validados 192/192 |
 | Consola de monitoreo en tiempo real | Monolito por polling; distribuida por Observer (IceStorm y callback al dashboard) |
-| Validación experimental comparativa | Guion listo (`docs/DESPLIEGUE_DISTRIBUIDO_ZEROTIER.md`); falta correrla en la U |
+| Validación experimental comparativa | Tiempo real completo y balance energético en [`docs/experimentos/comparacion-20261129/`](docs/experimentos/comparacion-20261129/README.md); falta el tiempo del balance de la distribuida (Master/Worker) |
 | Informe en PDF | Generado; se actualiza con cada cambio |
 
 ## Descripción del sistema

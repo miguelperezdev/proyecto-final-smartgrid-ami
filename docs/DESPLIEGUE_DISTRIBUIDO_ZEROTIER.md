@@ -341,3 +341,17 @@ Se volvió a desplegar el monolito y la distribuida con el código corregido de 
 No se reimportó el histórico (el esquema no cambió y los conteos cuadraban). No se ejecutó el simulador: `lectura_tiempo_real` y `alarma` quedaron vacías para los experimentos.
 
 **Los tiempos de ese día no sirven para la comparación**: otro equipo tenía un PostgreSQL en Docker con un `ANALYZE` largo y la carga de la máquina estuvo entre 6 y 19 (8 núcleos), con el disco al 70 a 96 % de presión. Medir con la máquina tranquila (`uptime` menor que 1) y con una sola implementación arriba. Ver `docs/RENDIMIENTO.md`, sección 6.
+
+### Validación experimental de esa tanda
+
+El protocolo completo (sección 7.4) se corrió con la base recién limpiada. Resultados, tablas, gráficas y conclusiones en [`docs/experimentos/comparacion-20261129/README.md`](experimentos/comparacion-20261129/README.md). En resumen:
+
+| Medida | Monolito | Distribuida (1 PC) |
+|---|---|---|
+| Throughput con 64 emisores | 99 dps | 643 dps |
+| Latencia p95 con 64 emisores | 902 ms | 157 ms |
+| Críticos confirmados (ráfaga de 500/s) | 312 de 312 | 320 de 320 |
+| Fallo inducido de 10 s: missing rate | 0,43 | 0,40 |
+| Balance anual de 151.372.800 lecturas | 187,8 ± 4,0 s | Pendiente (Master/Worker) |
+
+El monolito se midió el 29 (33 de 33 corridas limpias). Como la máquina estuvo saturada por otros equipos esa tarde, el tiempo real de la distribuida combina sus corridas limpias del 28 y del 29, con el mismo código de ingesta y el mismo simulador (justificación en la sección 2.1 del informe).
