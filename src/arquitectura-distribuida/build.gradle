@@ -1,0 +1,16 @@
+// Arquitectura distribuida: 5 nodos del Deployment sobre ZeroC Ice (IceStorm como canal de eventos).
+// Un solo jar ejecutable con un comando por nodo y por cliente (ver Aplicacion).
+
+ext.slicesAdicionales = ['AMIDistribuida.ice']
+
+dependencies {
+    implementation 'com.zeroc:icestorm:3.7.10'
+    implementation 'com.zeroc:icessl:3.7.10'
+    implementation 'org.postgresql:postgresql:42.7.4'
+    implementation 'org.duckdb:duckdb_jdbc:1.1.3'
+    implementation 'org.yaml:snakeyaml:2.3'
+}
+
+application {
+    mainClass = 'co.edu.icesi.ami.distribuida.Aplicacion'
+}

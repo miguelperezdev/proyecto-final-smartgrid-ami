@@ -1,40 +1,70 @@
-# Simulador concurrente de dispositivos AMI
-# Emite datagramas R12 y eventos críticos hacia la implementación elegida por --target.
+# Simulador concurrente de dispositivos AMI.
+# Emite datagramas R12 por Ice hacia la implementacion elegida con --target. El trafico no cambia con el destino.
 
-objetivo:
-  # --target monolith | distributed sobrescribe estos valores
-  host: localhost
-  puerto: 9000
-  protocolo: tcp
-  timeout_ack_ms: 2000
+objetivos:
+  # Proxy Ice de IRecepcionDatagramas. Monolito: puerto 9000. Distribuida: puerto 10100 (MessageQueue, nodo 2). En la U: -h <IP de ZeroTier>
+  monolith: "IRecepcionDatagramas:tcp -h localhost -p 9000"
+  distributed: "IRecepcionDatagramas:tcp -h localhost -p 10100"
+objetivo_por_defecto: monolith
+
+# Sin ACK en este tiempo, el datagrama cuenta como no confirmado (perdido o reintento si es critico).
+timeout_ack_ms: 2000
+
+topologia:
+  # Los meter_id salen de la muestra: deben existir en la implementacion destino.
+  # Ruta relativa a la carpeta del modulo (src/simulador-ami).
+  carpeta: ../../data/raw/muestra_ami/anual_16_transformadores
+  # 0 = todos los transformadores de la carpeta.
+  max_transformadores: 0
 
 dispositivos:
-  medidores: 100
-  macromedidores: 10
-  terminales: 5
+  incluir_macromedidores: true
 
-ritmo:
+trafico:
+  hilos: 8
+  # Datagramas por llamada Ice. 1 = enviar(); mas de 1 = enviarLote().
+  lote: 1
+  # Modo nominal: cada dispositivo envia una lectura cada intervalo_ms.
   intervalo_ms: 1000
-  # Ráfaga opcional: N datagramas por segundo durante `duracion_s`
-  rafaga:
-    activa: false
-    datagramas_por_segundo: 1000
-    duracion_s: 60
+  # Intervalo real entre lecturas de un medidor (para acumular energia coherente).
+  intervalo_lectura_s: 30
+
+rafaga:
+  # Modo rafaga: tasa total objetivo durante duracion_s.
+  datagramas_por_segundo: 1000
+  duracion_s: 60
 
 eventos:
-  # Probabilidad por datagrama; los eventos críticos se pueden forzar
+  # Probabilidad por datagrama. NORMAL es el resto.
   probabilidades:
     VOLTAGE_DIP: 0.005
     OVERLOAD: 0.002
     LAST_GASP: 0.0005
     TAMPER: 0.0002
+  # Eventos criticos garantizados por corrida, repartidos al azar en el tiempo.
   forzar:
     LAST_GASP: 0
     TAMPER: 0
 
+fiabilidad:
+  # Solo para LAST_GASP y TAMPER: reintento con espera exponencial hasta recibir ACK.
+  reintentos_criticos: 5
+  espera_inicial_ms: 200
+  espera_maxima_ms: 5000
+  # PersistirDatagramasEmisor: los criticos se guardan en disco antes de enviarlos y, si quedan sin ACK, se reenvian
+  # al volver a arrancar o con --reenviar. Un diario por destino. La carpeta debe estar en disco, no en tmpfs.
+  persistir_criticos: true
+  directorio_emisor: datos/emisor
+  # Rechazos antes de apartar un datagrama a <diario>.rechazados.
+  max_rechazos: 3
+
+ice:
+  Ice.MessageSizeMax: 10240
+
+# Duracion del modo nominal.
 duracion_s: 300
 seed: 20260214
 
 metricas:
-  archivo: resultados/simulador.csv
+  directorio: resultados
   intervalo_reporte_s: 5

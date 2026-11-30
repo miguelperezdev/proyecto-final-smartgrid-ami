@@ -69,7 +69,7 @@ El código puede usar los nombres del contrato, pero el importador debe leer las
 |---|---|---|---|
 | `mes_AAAA-MM` | Un mes completo, todos los medidores y transformadores | Validar el balance contra la referencia y probar el flujo completo | 300–800 MB |
 | `anual_16_transformadores` | Dieciséis transformadores (los dos con más pérdidas y los dos con menos pérdidas de cada uno de los cuatro circuitos), los 12 meses | Análisis anual y pruebas de rendimiento | 800 MB–1.2 GB |
-| `dev_200k` | 200 mil filas del mes anterior | Desarrollo y depuración rápida | 20–80 MB |
+| `dev_200k` | 200 mil filas aleatorias de enero (semilla 42) | Desarrollo y depuración rápida | 2.9 MB |
 
 La selección de dieciséis transformadores garantiza que la muestra incluya tanto casos normales como casos críticos, y conserva todos los medidores de cada transformador para que el balance sea válido.
 

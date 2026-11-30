@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Dashboard COD - Distribuida</title>
+  <link rel="stylesheet" href="estilos.css">
+</head>
+<body>
+  <header>
+    <div>
+      <h1>Consola COD</h1>
+      <p class="sub">Distribuida &middot; avisos push (Observer sobre IceStorm), último aviso: <span id="polling">-</span></p>
+    </div>
+    <label>Zona
+      <select id="zona"></select>
+    </label>
+  </header>
+
+  <main>
+    <section>
+      <h2>Estado de la red <span id="actualizado" class="sub"></span></h2>
+      <div id="resumen" class="resumen"></div>
+      <table>
+        <thead>
+          <tr><th>Transformador</th><th>Circuito</th><th>Estado</th><th>Último evento</th>
+              <th>Voltaje</th><th>Potencia kW</th><th>Lecturas</th><th>Alarmas</th><th>Última lectura</th></tr>
+        </thead>
+        <tbody id="transformadores"></tbody>
+      </table>
+    </section>
+
+    <section>
+      <h2>Alarmas pendientes</h2>
+      <table>
+        <thead>
+          <tr><th>#</th><th>Evento</th><th>Medidor</th><th>Transformador</th><th>Instante</th><th>Estado</th><th></th></tr>
+        </thead>
+        <tbody id="alarmas"></tbody>
+      </table>
+    </section>
+
+    <section>
+      <h2>Balance energético <span id="corrida" class="sub"></span></h2>
+      <label class="check"><input type="checkbox" id="soloCriticos" checked> Solo críticos</label>
+      <h3>Circuitos</h3>
+      <table>
+        <thead>
+          <tr><th>Mes</th><th>Circuito</th><th>Inyectada kWh</th><th>Registrada kWh</th><th>% pérdidas</th>
+              <th>Trafos críticos</th><th>Clasificación</th></tr>
+        </thead>
+        <tbody id="balanceCircuitos"></tbody>
+      </table>
+      <h3>Transformadores</h3>
+      <table>
+        <thead>
+          <tr><th>Mes</th><th>Transformador</th><th>Circuito</th><th>Inyectada kWh</th><th>Registrada kWh</th>
+              <th>% pérdidas</th><th>Tamper</th><th>Clasificación</th></tr>
+        </thead>
+        <tbody id="balanceTransformadores"></tbody>
+      </table>
+    </section>
+
+    <section>
+      <h2>Avisos recibidos</h2>
+      <pre id="metricas"></pre>
+    </section>
+  </main>
+  <script src="app.js"></script>
+</body>
+</html>

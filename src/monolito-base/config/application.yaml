@@ -1,38 +1,64 @@
-# Configuración del monolito base (control experimental)
-# Un solo proceso, sin broker ni colas.
+# Configuracion del monolito base (control experimental).
+# Un solo proceso: ingesta Ice sincrona, PostgreSQL, consola por polling y balance secuencial.
+# AMI_DB_URL, AMI_DB_USUARIO y AMI_DB_CLAVE sobrescriben la seccion base_datos.
 
 aplicacion:
   nombre: monolito-base
-  perfil: linea-base
+  implementacion: monolito
+
+datos:
+  # El dataset no trae zona horaria; se interpreta en la hora de Colombia.
+  zona_horaria: America/Bogota
 
 ingesta:
-  host: 0.0.0.0
-  puerto: 9000
-  protocolo: tcp
-  conexiones_simultaneas: 256
-  ack_por_datagrama: true
+  adaptador: RecepcionAMI
+  # Mismo endpoint que la arquitectura distribuida: el simulador solo cambia de host.
+  endpoints: tcp -h 0.0.0.0 -p 9000
+  identidad: IRecepcionDatagramas
+  validacion:
+    voltaje_max: 50000.0
+    potencia_max_kw: 100000.0
+
+# Propiedades de ZeroC Ice. Un hilo en el pool del servidor: cada datagrama se procesa completo
+# (validar, guardar, actualizar estado, ACK) antes de atender el siguiente. Es la linea base sincrona.
+ice:
+  Ice.ThreadPool.Server.Size: 1
+  Ice.ThreadPool.Server.SizeMax: 1
+  Ice.MessageSizeMax: 10240
+  Ice.Warn.Connections: 1
 
 consola:
   host: 0.0.0.0
   puerto: 8080
-  # La consola del monolito consulta el estado por polling (contraste con Observer)
+  # La consola consulta el estado cada polling_ms (contraste con el Observer de la distribuida).
   polling_ms: 5000
+  hilos: 4
 
 base_datos:
   url: jdbc:postgresql://localhost:5432/ami_monolito
   usuario: ami
   clave: ami
-  pool_conexiones: 10
+
+importacion:
+  # Temporales de DuckDB. Nunca dentro de la carpeta del dataset.
+  directorio_temporal: tmp/duckdb
+  memoria_duckdb: 2GB
+  buffer_copy_kb: 1024
 
 analitica:
-  # Procesamiento secuencial: un transformador a la vez
-  paralelismo: 1
-  particiones: ninguno
+  # Filas por viaje al leer la tabla historica con cursor.
+  fetch_size: 10000
+  # umbral | umbral_y_alarma (ver la hipotesis de TAMPER_ALARM en AGENTS.md)
+  estrategia: umbral
 
 perdidas:
-  # Ajustar con el dataset real; valor inicial propuesto
+  # Cualquier valor entre 3.64 % y 16.71 % reproduce la referencia (AGENTS.md, Parte I).
   umbral_critico_pct: 8.0
+  # Diferencia relativa maxima aceptada contra balance_mensual_referencia.csv.
+  tolerancia_validacion_pct: 0.01
 
 metricas:
-  archivo: resultados/monolito.csv
+  directorio: resultados
   intervalo_reporte_s: 5
+  # Una fila por datagrama en resultados/monolito-datagramas-*.csv (para percentiles).
+  registrar_cada_datagrama: true
